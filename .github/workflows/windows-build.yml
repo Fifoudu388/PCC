@@ -112,6 +112,7 @@ jobs:
       - name: Tester l'application Electron empaquetée
         id: electron_smoke
         shell: pwsh
+        timeout-minutes: 4
         run: |
           New-Item -ItemType Directory -Force -Path "ci/logs" | Out-Null
           try {
@@ -124,11 +125,19 @@ jobs:
             $reportArg = "--smoke-report=`"$report`""
             $stdout = Join-Path $PWD "ci\logs\electron-smoke.out"
             $stderr = Join-Path $PWD "ci\logs\electron-smoke.err"
+            # Start-Process -Wait attend aussi les descendants : le moteur
+            # PyInstaller garderait le step ouvert. On attend seulement
+            # l'application, avec un garde-temps explicite.
             $process = Start-Process -FilePath $exe.FullName `
               -ArgumentList @("--smoke-test", $reportArg) `
               -RedirectStandardOutput $stdout `
               -RedirectStandardError $stderr `
-              -Wait -PassThru
+              -PassThru
+
+            if (-not $process.WaitForExit(120000)) {
+              & taskkill /PID $process.Id /T /F 2>$null | Out-Null
+              throw "Le test Electron n'a pas terminé dans les 120 s."
+            }
 
             Write-Host "Code de sortie Electron : $($process.ExitCode)"
             if (-not (Test-Path $report)) { throw "Rapport de fumée Electron absent : $report" }

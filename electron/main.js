@@ -1,7 +1,7 @@
 /* Processus principal Electron : moteur Python intégré + fenêtre PCC. */
 
 import { app, BrowserWindow, dialog, Menu, shell } from "electron";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -140,6 +140,26 @@ function withTimeout(promise, ms, label) {
   });
 }
 
+function stopEngine() {
+  if (!engineProcess) return;
+  const pids = [...new Set([engineInfo?.pid, engineProcess.pid].filter(Boolean))];
+  if (process.platform === "win32") {
+    // PyInstaller onefile : le processus lancé est un lanceur qui garde un
+    // enfant Python vivant. taskkill /T ferme tout l'arbre pour que le test
+    // CI ne reste pas suspendu à un enfant orphelin.
+    for (const pid of pids) {
+      try {
+        spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], {
+          windowsHide: true,
+          stdio: "ignore",
+        });
+      } catch { /* ignore */ }
+    }
+  }
+  try { engineProcess.kill(); } catch { /* ignore */ }
+  engineProcess = null;
+}
+
 function finishSmoke(ok, detail = {}) {
   if (smokeFinished) return;
   smokeFinished = true;
@@ -163,7 +183,7 @@ function finishSmoke(ok, detail = {}) {
   }
   quitting = true;
   try { mainWindow?.destroy(); } catch { /* ignore */ }
-  try { engineProcess?.kill(); } catch { /* ignore */ }
+  stopEngine();
   try { hostServer?.close(); } catch { /* ignore */ }
   app.exit(ok ? 0 : 1);
 }
@@ -344,7 +364,7 @@ if (gotLock) {
         if (!smokeFinished) {
           finishSmoke(false, { error: "délai global du test dépassé", rendererErrors });
         }
-      }, GLOBAL_TIMEOUT_MS).unref?.();
+      }, GLOBAL_TIMEOUT_MS);
       await runSmokeTest();
     }
   });
@@ -356,6 +376,6 @@ app.on("window-all-closed", () => {
 
 app.on("before-quit", () => {
   quitting = true;
-  try { engineProcess?.kill(); } catch { /* ignore */ }
+  stopEngine();
   try { hostServer?.close(); } catch { /* ignore */ }
 });
