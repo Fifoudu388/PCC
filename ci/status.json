@@ -1,6 +1,6 @@
 {
-  "phase": "start",
-  "status": "running",
+  "phase": "final",
+  "status": "failure",
   "repository": "Fifoudu388/PCC",
   "runId": "47509445157",
   "runAttempt": "1",
@@ -8,8 +8,18 @@
   "sha": "a2c44f56de686f243614161fffdedcace8b73d19",
   "ref": "refs/heads/main",
   "startedAt": "2026-12-05T10:27:37+00:00",
-  "updatedAt": "2026-12-05T10:27:37+00:00",
-  "steps": {},
+  "updatedAt": "2026-12-05T10:28:33+00:00",
+  "steps": {
+    "install": "success",
+    "electron_binary": "success",
+    "pyinstaller": "success",
+    "tests": "failure",
+    "engine_build": "skipped",
+    "engine_smoke": "skipped",
+    "installer": "skipped",
+    "electron_smoke": "skipped",
+    "upload": "success"
+  },
   "artifact": {
     "name": "pcc-ligne-h-windows",
     "retentionDays": 30
