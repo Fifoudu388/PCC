@@ -37,7 +37,7 @@ jobs:
             --repo "${{ github.repository }}" \
             --name pcc-ligne-h-windows \
             --dir staging
-          find staging -maxdepth 2 -type f -printf '%p %s octets\n' | sort
+          find staging -type f -printf '%p %s octets\n' | sort
 
       - name: Vérifier l'installateur
         env:
@@ -76,12 +76,34 @@ jobs:
             staging/ci/logs/pip-install.log; do
             if [ -f "$f" ]; then files+=("$f"); fi
           done
-          printf 'Pièces jointes :\n'; printf ' - %s\n' "${files[@]}"
-          gh release upload "$TAG" "${files[@]}" \
-            --repo "${{ github.repository }}" \
-            --clobber
 
-      - name: Résumer la release
+          failed=()
+          for f in "${files[@]}"; do
+            name=$(basename "$f")
+            ok=0
+            for attempt in 1 2 3 4; do
+              # --clobber remplace une pièce existante, y compris une pièce
+              # restée à l'état "starter" après un envoi interrompu.
+              if gh release upload "$TAG" "$f" \
+                   --repo "${{ github.repository }}" \
+                   --clobber; then
+                echo "OK  $name ($(stat -c %s "$f") octets), tentative $attempt"
+                ok=1
+                break
+              fi
+              echo "::warning::$name — tentative $attempt échouée"
+              sleep $((attempt * 5))
+            done
+            if [ "$ok" -ne 1 ]; then failed+=("$name"); fi
+          done
+
+          if [ ${#failed[@]} -ne 0 ]; then
+            printf '::error::Pièces jointes en échec : %s\n' "${failed[*]}"
+            exit 1
+          fi
+          echo "${#files[@]} pièces jointes envoyées."
+
+      - name: Vérifier la release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag }}
@@ -89,4 +111,21 @@ jobs:
           set -euo pipefail
           gh release view "$TAG" --repo "${{ github.repository }}" \
             --json tagName,isDraft,isPrerelease,assets \
-            --jq '.assets[] | "\(.name)\t\(.size) octets\t\(.state)"'
+            --jq '"release \(.tagName) brouillon=\(.isDraft) preversion=\(.isPrerelease)", (.assets[] | "\(.name)\t\(.size)\t\(.state)")'
+
+          incomplete=$(gh release view "$TAG" --repo "${{ github.repository }}" \
+            --json assets --jq '[.assets[] | select(.state != "uploaded")] | length')
+          if [ "$incomplete" != "0" ]; then
+            echo "::error::$incomplete pièce(s) jointe(s) non finalisée(s)"
+            exit 1
+          fi
+
+          # Garde-fou : l'installateur doit être présent à sa taille attendue.
+          size=$(gh release view "$TAG" --repo "${{ github.repository }}" \
+            --json assets \
+            --jq '.assets[] | select(.name == "PCC-Ligne-H-Setup-1.0.0.exe") | .size')
+          echo "Taille publiée de l'installateur : $size octets"
+          if [ "$size" != "91205518" ]; then
+            echo "::error::Taille inattendue pour l'installateur : $size"
+            exit 1
+          fi
