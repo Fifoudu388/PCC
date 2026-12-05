@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from contextlib import closing
 from datetime import datetime
 
 
@@ -20,7 +21,7 @@ class Storage:
         return conn
 
     def _init_schema(self) -> None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.executescript("""
                 CREATE TABLE IF NOT EXISTS sessions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -50,7 +51,7 @@ class Storage:
              autosave: bool = False) -> int:
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         data = json.dumps(payload, ensure_ascii=False)
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             if autosave:
                 row = conn.execute("SELECT id FROM sessions WHERE autosave=1").fetchone()
                 if row:
@@ -76,7 +77,7 @@ class Storage:
             conn.commit()
             new_id = int(cur.lastrowid)
         # Limite de 25 parties manuelles.
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute("""DELETE FROM sessions WHERE autosave=0 AND id NOT IN (
                               SELECT id FROM sessions WHERE autosave=0
                               ORDER BY updated_at DESC LIMIT 25)""")
@@ -89,33 +90,34 @@ class Storage:
                          sim.operating_day, autosave=True)
 
     def list_sessions(self) -> list[dict]:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT id, name, mode, created_at, updated_at, clock, day, autosave "
                 "FROM sessions ORDER BY autosave DESC, updated_at DESC").fetchall()
-        return [dict(row) for row in rows]
+            return [dict(row) for row in rows]
 
     def load(self, session_id: int) -> dict | None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             row = conn.execute("SELECT payload FROM sessions WHERE id=?", (session_id,)).fetchone()
-        if not row:
-            return None
-        return json.loads(row["payload"])
+            if not row:
+                return None
+            return json.loads(row["payload"])
 
     def delete(self, session_id: int) -> bool:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             cur = conn.execute("DELETE FROM sessions WHERE id=?", (session_id,))
             conn.commit()
-        return cur.rowcount > 0
+            changed = cur.rowcount
+        return changed > 0
 
     def has_any(self) -> bool:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             row = conn.execute("SELECT COUNT(*) AS n FROM sessions").fetchone()
-        return bool(row and row["n"])
+            return bool(row and row["n"])
 
     # -- rapports -------------------------------------------------------
     def save_report(self, session_name: str, day: int, report: dict) -> None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute(
                 "INSERT INTO reports(session_name, day, created_at, payload) VALUES (?,?,?,?)",
                 (session_name, day, datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -123,16 +125,16 @@ class Storage:
             conn.commit()
 
     def list_reports(self, limit: int = 20) -> list[dict]:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT id, session_name, day, created_at, payload FROM reports "
                 "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-        result = []
-        for row in rows:
-            item = dict(row)
-            try:
-                item["report"] = json.loads(item.pop("payload"))
-            except Exception:
-                item["report"] = {}
-            result.append(item)
-        return result
+            result = []
+            for row in rows:
+                item = dict(row)
+                try:
+                    item["report"] = json.loads(item.pop("payload"))
+                except Exception:
+                    item["report"] = {}
+                result.append(item)
+            return result
