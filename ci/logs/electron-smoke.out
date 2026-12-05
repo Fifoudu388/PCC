@@ -1,3 +1,0 @@
-
-[moteur] prêt sur 127.0.0.1:57852
-[smoke] OK {"ok":true,"at":"2026-12-05T11:08:24.840Z","platform":"win32","electron":"33.4.11","elapsedMs":1656,"engine":{"port":57852,"pid":4972,"protocol":1,"alive":true},"checks":{"preload":true,"hello":true,"snapshot":true,"commandResult":true,"commandOk":true,"sequence":4,"trains":24,"mode":"free","overall":"NORMAL","simClock":"08:00:01","clockText":"08:00:01","synoptic":true,"synopticNodes":1,"bootVisible":false,"connection":{"state":"connected","message":"Moteur connecté"},"uiRendered":true},"rendererErrors":[]}
