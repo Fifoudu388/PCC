@@ -52,6 +52,10 @@ jobs:
             echo "::error::SHA-256 inattendu : $sha (attendu $EXPECTED)"
             exit 1
           fi
+          {
+            echo "EXE_NAME=$(basename "$exe")"
+            echo "EXE_SIZE=$(stat -c %s "$exe")"
+          } >> "$GITHUB_ENV"
 
       - name: Publier les pièces jointes
         env:
@@ -74,7 +78,14 @@ jobs:
             staging/ci/logs/engine-build.log \
             staging/ci/logs/npm-ci.log \
             staging/ci/logs/pip-install.log; do
-            if [ -f "$f" ]; then files+=("$f"); fi
+            if [ ! -f "$f" ]; then continue; fi
+            # GitHub rejette les pièces jointes vides (HTTP 400 Bad Content-Length).
+            # Un log vide (aucune sortie) est donc simplement ignoré.
+            if [ ! -s "$f" ]; then
+              echo "Ignoré, fichier vide : $(basename "$f")"
+              continue
+            fi
+            files+=("$f")
           done
 
           failed=()
@@ -123,9 +134,9 @@ jobs:
           # Garde-fou : l'installateur doit être présent à sa taille attendue.
           size=$(gh release view "$TAG" --repo "${{ github.repository }}" \
             --json assets \
-            --jq '.assets[] | select(.name == "PCC-Ligne-H-Setup-1.0.0.exe") | .size')
-          echo "Taille publiée de l'installateur : $size octets"
-          if [ "$size" != "91205518" ]; then
+            --jq '.assets[] | select(.name == env.EXE_NAME) | .size')
+          echo "Taille publiée de $EXE_NAME : $size octets (attendue $EXE_SIZE)"
+          if [ "$size" != "$EXE_SIZE" ]; then
             echo "::error::Taille inattendue pour l'installateur : $size"
             exit 1
           fi
