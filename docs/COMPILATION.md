@@ -46,10 +46,11 @@ git push origin v1.0.0
    embarqué, preload, WebSocket, snapshot et commande ;
 6. publication de l'installateur, du moteur et des rapports JSON.
 
-Le workflow publie aussi une branche `ci/windows-<run>-<attempt>` contenant l'état du job,
-les logs, les rapports de fumée et, si sa taille le permet, l'installateur. Cela permet de
-diagnostiquer un dépôt privé sans jeton d'API ; l'artefact Actions reste la source
-principale pour télécharger l'installateur.
+Le workflow publie aussi une branche `ci/windows-current` contenant l'état du job, les logs,
+les rapports de fumée et, si sa taille le permet, l'installateur. Pour les dépôts privés, un
+état compact avec les logs est également ajouté dans `ci/` sur `main` afin de pouvoir
+diagnostiquer le run sans jeton d'API. L'artefact Actions reste la source principale pour
+télécharger l'installateur ; ces fichiers de diagnostic peuvent être supprimés après analyse.
 
 Aucun secret n'est nécessaire tant que l'installateur n'est pas signé. Les rapports
 disponibles (`build/engine-smoke.json`, `build/electron-smoke.json`) sont joints à

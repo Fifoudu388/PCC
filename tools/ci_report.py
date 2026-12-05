@@ -86,6 +86,8 @@ def existing_status() -> dict:
 
 def build_status(phase: str) -> dict:
     previous = existing_status()
+    if previous.get("runId") != env("GITHUB_RUN_ID"):
+        previous = {}
     installer = find_installer()
     payload = {
         "phase": phase,
@@ -96,6 +98,7 @@ def build_status(phase: str) -> dict:
         "runUrl": run_url(),
         "sha": env("GITHUB_SHA"),
         "ref": env("GITHUB_REF"),
+        "ciBranch": branch_name(),
         "startedAt": previous.get("startedAt") or env("CI_STARTED_AT") or utc_now(),
         "updatedAt": utc_now(),
         "steps": {
@@ -119,6 +122,11 @@ def build_status(phase: str) -> dict:
             "sha256": file_sha256(installer),
         }
     return payload
+
+
+def clean_ci_outputs() -> None:
+    for name in ("logs", "reports", "artifacts"):
+        shutil.rmtree(CI / name, ignore_errors=True)
 
 
 def write_reports() -> list[str]:
@@ -177,10 +185,26 @@ def publish(branch: str) -> None:
     if diff.returncode == 0:
         print("CI: aucun changement à publier")
         return
-    message = f"CI Windows {env('GITHUB_RUN_ID', 'local')} — {env('JOB_STATUS', 'running')}"
+    message = (
+        f"CI Windows {env('GITHUB_RUN_ID', 'local')} — "
+        f"{env('JOB_STATUS', 'running')} [skip ci]"
+    )
     git("commit", "-m", message)
-    git("push", "origin", f"HEAD:{branch}")
+    git("push", "--force", "origin", f"HEAD:{branch}")
     print(f"CI: état publié sur {branch}")
+
+
+def publish_main() -> None:
+    """Publie l'état compact sur main, seul ref accessible via cloud_git."""
+    try:
+        git("push", "origin", "HEAD:main")
+        print("CI: état publié sur main")
+    except subprocess.CalledProcessError as exc:
+        print("CI: publication sur main impossible", file=sys.stderr)
+        if exc.stdout:
+            print(exc.stdout[-2000:], file=sys.stderr)
+        if exc.stderr:
+            print(exc.stderr[-2000:], file=sys.stderr)
 
 
 def main(argv=None) -> int:
@@ -193,13 +217,36 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     CI.mkdir(parents=True, exist_ok=True)
+    if args.phase == "start":
+        clean_ci_outputs()
     status = build_status(args.phase)
     copied = write_reports()
-
-    installer_copied = False
     installer = find_installer()
+    installer_copied = False
+
+    (CI / "status.json").write_text(
+        json.dumps(status, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    write_summary(status, copied, installer_copied)
+
+    if args.dry_run or args.no_push:
+        print(f"CI: fichiers écrits dans {CI} (publication ignorée)")
+    else:
+        try:
+            publish(branch_name())
+            if args.phase == "final":
+                publish_main()
+        except subprocess.CalledProcessError as exc:
+            print("CI: publication impossible", file=sys.stderr)
+            if exc.stdout:
+                print(exc.stdout[-2000:], file=sys.stderr)
+            if exc.stderr:
+                print(exc.stderr[-2000:], file=sys.stderr)
+            return 1
+
     if (
         args.phase == "final"
+        and not args.dry_run
         and status["status"] == "success"
         and installer
         and installer.stat().st_size <= MAX_INSTALLER_BYTES
@@ -210,11 +257,20 @@ def main(argv=None) -> int:
         installer_copied = True
         status["installerCommitted"] = True
         status["installerPath"] = str(target.relative_to(ROOT)).replace("\\", "/")
-
-    (CI / "status.json").write_text(
-        json.dumps(status, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
-    write_summary(status, copied, installer_copied)
+        (CI / "status.json").write_text(
+            json.dumps(status, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        write_summary(status, copied, installer_copied)
+        if not (args.dry_run or args.no_push):
+            try:
+                publish(branch_name())
+            except subprocess.CalledProcessError as exc:
+                print("CI: publication de l'installateur impossible", file=sys.stderr)
+                if exc.stdout:
+                    print(exc.stdout[-2000:], file=sys.stderr)
+                if exc.stderr:
+                    print(exc.stderr[-2000:], file=sys.stderr)
+                return 1
 
     print(
         json.dumps(
@@ -222,23 +278,12 @@ def main(argv=None) -> int:
                 "phase": status["phase"],
                 "status": status["status"],
                 "runUrl": status["runUrl"],
+                "ciBranch": status["ciBranch"],
                 "installerCommitted": status["installerCommitted"],
             },
             ensure_ascii=False,
         )
     )
-    if args.dry_run or args.no_push:
-        print(f"CI: fichiers écrits dans {CI} (publication ignorée)")
-        return 0
-    try:
-        publish(branch_name())
-    except subprocess.CalledProcessError as exc:
-        print("CI: publication impossible", file=sys.stderr)
-        if exc.stdout:
-            print(exc.stdout[-2000:], file=sys.stderr)
-        if exc.stderr:
-            print(exc.stderr[-2000:], file=sys.stderr)
-        return 1
     return 0
 
 

@@ -47,6 +47,8 @@ jobs:
 
       - name: Publier le démarrage CI
         continue-on-error: true
+        env:
+          CI_BRANCH: ci/windows-current
         run: python tools/ci_report.py start
 
       - name: Installer les dépendances Node
@@ -120,10 +122,12 @@ jobs:
 
             $report = Join-Path $PWD "build\electron-smoke.json"
             $reportArg = "--smoke-report=`"$report`""
+            $stdout = Join-Path $PWD "ci\logs\electron-smoke.out"
+            $stderr = Join-Path $PWD "ci\logs\electron-smoke.err"
             $process = Start-Process -FilePath $exe.FullName `
               -ArgumentList @("--smoke-test", $reportArg) `
-              -RedirectStandardOutput "ci/logs/electron-smoke.out" `
-              -RedirectStandardError "ci/logs/electron-smoke.err" `
+              -RedirectStandardOutput $stdout `
+              -RedirectStandardError $stderr `
               -Wait -PassThru
 
             Write-Host "Code de sortie Electron : $($process.ExitCode)"
@@ -161,6 +165,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
+          CI_BRANCH: ci/windows-current
           JOB_STATUS: ${{ job.status }}
           STEP_INSTALL: ${{ steps.install.outcome }}
           STEP_ELECTRON_BINARY: ${{ steps.electron_binary.outcome }}
