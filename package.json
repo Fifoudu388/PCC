@@ -1,0 +1,28 @@
+{
+  "name": "pcc-ligne-h",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Simulateur professionnel de poste de commande centralisé — ligne de métro automatique fictive",
+  "author": "PCC Ligne H",
+  "license": "UNLICENSED",
+  "type": "module",
+  "main": "electron/main.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node tools/devserver.mjs",
+    "start": "electron .",
+    "check": "node tools/check.mjs",
+    "test": "python -m unittest discover -s engine/tests -t . -v",
+    "smoke:engine": "python tools/smoke_engine.py dist-engine",
+    "smoke:electron": "electron . --smoke-test",
+    "engine:build": "pyinstaller --clean --noconfirm --distpath dist-engine --workpath build/pyinstaller packaging/pcc-engine.spec",
+    "dist:win": "npm run engine:build && electron-builder --win nsis",
+    "dist:dir": "npm run engine:build && electron-builder --dir"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  }
+}

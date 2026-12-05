@@ -1,0 +1,105 @@
+/* ==========================================================================
+   Synoptique ferroviaire
+   ========================================================================== */
+#synoptic { font-family: var(--sans); }
+#synoptic .layer { pointer-events: none; }
+#synoptic .interactive { pointer-events: all; cursor: pointer; }
+
+/* Plateforme technique */
+.rail-bed { stroke: #1b2833; stroke-width: 16; fill: none; stroke-linecap: square; }
+.rail-line { stroke: #49606f; stroke-width: 1.6; fill: none; }
+.rail-line.inner { stroke: #33454f; stroke-width: 0.8; }
+.rail-direction { stroke: #3d5566; stroke-width: 1; fill: #54748a; }
+.rail-occupancy { stroke: rgba(224, 96, 90, 0.35); stroke-width: 9; fill: none; }
+
+.km-tick { stroke: #2f3f4c; stroke-width: 1; }
+.km-label { fill: #5d7180; font-size: 8.5px; font-family: var(--mono); letter-spacing: 0.02em; }
+
+/* Stations */
+.station-plate {
+  fill: #1a2a36;
+  stroke: #476072;
+  stroke-width: 1;
+}
+.station-plate.terminus { fill: #1e3040; stroke: #70a0b8; }
+.station:hover .station-plate { fill: #23384a; stroke: var(--accent); }
+.station.selected .station-plate { fill: #1d3d4c; stroke: var(--accent); stroke-width: 1.6; }
+.station-name {
+  fill: #b9c9d6;
+  font-size: 9px;
+  letter-spacing: 0.02em;
+  font-weight: 500;
+}
+.station-name.terminus { fill: #d9ecf5; font-weight: 700; }
+.station-code { fill: #5c7284; font-size: 7.5px; font-family: var(--mono); letter-spacing: 0.05em; }
+.station-crowd-bg { fill: rgba(255,255,255,0.05); }
+.station-crowd { fill: #3c8fa8; }
+.station-crowd.warn { fill: var(--warn); }
+.station-crowd.crit { fill: var(--danger); }
+.station-equip { fill: #506a7d; }
+.station-equip.defect { fill: var(--danger); }
+
+/* Cantons / signaux */
+.signal { stroke: #0b0f13; stroke-width: 0.8; }
+.signal.GREEN { fill: #35c07d; }
+.signal.YELLOW { fill: #e0b33c; }
+.signal.RED { fill: #e05050; }
+.signal-label { fill: #46596a; font-size: 5.5px; font-family: var(--mono); }
+
+.switch-shape { fill: #1e2c37; stroke: #5c7889; stroke-width: 1; }
+.switch-shape.LOCAL { stroke: var(--warn); fill: rgba(227,169,62,0.18); }
+.switch-shape.DEFECT { stroke: var(--danger); fill: rgba(224,96,90,0.2); }
+.switch-label { fill: #5d7180; font-size: 7px; font-family: var(--mono); }
+.switch-hit { fill: transparent; }
+
+/* Segment labels */
+.segment-label { fill: #3f5364; font-size: 7px; font-family: var(--mono); letter-spacing: 0.02em; }
+
+/* Terminus / retournements */
+.turnback-path { fill: none; stroke: #43616f; stroke-width: 1.4; stroke-dasharray: 0; }
+.turnback-path.defect { stroke: var(--danger); stroke-dasharray: 3 2; }
+.turnback-label { fill: #57707f; font-size: 7.5px; font-family: var(--mono); letter-spacing: 0.05em; }
+
+/* Dépôt */
+.depot-frame { fill: #111a21; stroke: #2c4050; stroke-width: 1; }
+.depot-title { fill: #5d7180; font-size: 7.5px; font-weight: 700; letter-spacing: 0.1em; }
+.depot-road { stroke: #334a5a; stroke-width: 1.4; }
+.depot-road.occupied { stroke: #4d7388; }
+.depot-label { fill: #526978; font-size: 6.5px; font-family: var(--mono); }
+.depot-train-box { fill: #25404f; stroke: #4c87a0; stroke-width: 0.8; }
+.depot-train-text { fill: #bcdbe8; font-size: 6.5px; font-family: var(--mono); }
+.depot-slot:hover .depot-frame-slot { fill: rgba(85,192,221,0.12); }
+
+/* Rames */
+.train { cursor: pointer; }
+.train-hit { fill: transparent; }
+.train-body {
+  fill: #1d3a4b;
+  stroke: #58a3bf;
+  stroke-width: 1;
+  rx: 2;
+}
+.train-body.GARAGE, .train-body.MAINTENANCE { fill: #24303a; stroke: #55697a; }
+.train-body.STOPPED { fill: #4a3a1c; stroke: var(--warn); }
+.train-body.IMMOBILIZED { fill: #4a1f1f; stroke: var(--crit); }
+.train-body.TURNBACK { fill: #2b3140; stroke: #7a89b0; }
+.train-body.late { fill: #4a3a1c; stroke: var(--warn); }
+.train-body.verylate { fill: #4a2320; stroke: var(--danger); }
+.train-body.degraded { stroke-dasharray: 3 2; }
+.train-label { fill: #e2f2fa; font-size: 8px; font-family: var(--mono); font-weight: 600; letter-spacing: 0.02em; pointer-events: none; }
+.train-label.late { fill: #ffe0a8; }
+.train-label.verylate { fill: #ffc5c0; }
+.train-delay { fill: #8fb0c2; font-size: 6.5px; font-family: var(--mono); pointer-events: none; }
+.train-arrow { fill: #7fc6dd; }
+.train.selected .train-body { stroke: #eafaff; stroke-width: 1.8; }
+.train.selected .train-halo { stroke: var(--accent); }
+.train-halo { fill: none; stroke: transparent; stroke-width: 1; rx: 3; }
+.train.immobilized .train-body { animation: syn-blink 1.6s infinite; }
+@keyframes syn-blink { 50% { stroke-opacity: 0.35; } }
+.train.followed .train-halo { stroke: #ffe08a; stroke-dasharray: 3 2; }
+
+/* Divers */
+.syn-note { fill: #475d6c; font-size: 7.5px; letter-spacing: 0.04em; }
+.syn-caption { fill: #5b7181; font-size: 8px; font-weight: 700; letter-spacing: 0.14em; }
+.syn-terminal-box { fill: rgba(85,192,221,0.03); stroke: rgba(85,192,221,0.14); stroke-width: 1; }
+.layer-hidden { display: none; }

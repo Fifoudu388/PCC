@@ -1,0 +1,183 @@
+# Architecture technique
+
+## Vue d'ensemble
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ Electron (Windows)                                           │
+│  main.js  ── démarre le moteur, héberge renderer + passerelle │
+│  preload.cjs ── pont WebSocket sécurisé (window.pcc)          │
+│  Chromium ── interface PCC (HTML/CSS/JS, SVG, canvas)         │
+└───────────────▲───────────────────────────────┬──────────────┘
+                │ WebSocket local (127.0.0.1)    │ HTTP local
+                │ + X-PCC-Token                  │
+┌───────────────┴───────────────────────────────▼──────────────┐
+│ Python — moteur de simulation                                 │
+│  engine/server.py : boucle 25 Hz, snapshots 5 Hz, commandes   │
+│  engine/simulation.py : temps, service, régulation, KPI       │
+│  engine/network.py · fleet.py · incidents.py · alarms.py      │
+│  engine/comms.py · stats.py · persistence.py (SQLite)         │
+│  engine/ws.py : WebSocket RFC 6455 sans dépendance             │
+└──────────────────────────────────────────────────────────────┘
+```
+
+### Pourquoi une passerelle locale ?
+
+Le moteur n'écoute que sur `127.0.0.1` et exige un jeton aléatoire par lancement. L'interface
+ne connaît jamais ce jeton : elle se connecte à `/ws` sur l'origine locale servie par Electron
+ou par le serveur de développement, qui ajoute `X-PCC-Token` en relayant la connexion TCP.
+Cela évite d'exposer le jeton dans le DOM, dans `localStorage` ou dans une URL.
+
+En développement navigateur, `tools/devserver.mjs` fait la même chose : il démarre
+`python -m engine`, lit la ligne JSON `ready`, sert `renderer/` et relaie `/ws`. Le fichier
+`/dev-config.js` injecte uniquement l'URL WebSocket de l'origine courante.
+
+## Modèle de temps
+
+- `SimServer._tick_loop` appelle `sim.tick(dt)` toutes les ~40 ms réelles.
+- `Simulation.tick(real_dt)` calcule `total = real_dt × vitesse` et le découpe en pas
+  maximaux de 0,25 s simulée. Une accélération ×10 reste donc stable.
+- L'heure simulée est indépendante de l'heure réelle : `sim_seconds` part de zéro au début de
+  la journée, `start_dt` fixe la date et l'heure de prise de service, `clock` en dérive.
+- Un snapshot complet est diffusé toutes les 200 ms ; les événements sont vidés à chaque
+  diffusion (`drain_events`) et horodatés par un numéro de séquence croissant.
+
+## Réseau
+
+`engine/network.py` construit la ligne à partir de 25 stations maîtresses ; les variantes
+20/22/24 en prennent un préfixe. Chaque station possède un index, un code, une position
+kilométrique, un temps d'arrêt, un type (terminus, correspondance, événement), un poids
+d'affluence et une liste d'équipements.
+
+- **Segments** : un par interstation, avec limite de vitesse, temps de parcours théorique et
+  restriction éventuelle.
+- **Cantons** : blocs par direction, avec occupation et signal (GREEN/YELLOW/RED).
+- **Aiguillages** : A01–A06, état NORMAL/DEFECT, pénalité de retournement.
+- **Dépôt** : cinq voies (G01–G04, MA1) avec rame affectée.
+- **Terminus** : retournement par courbe, pénalité selon l'aiguillage.
+
+Convention de direction : `dir` vaut 1 (voie 1, nord) ou 2 (voie 2, sud) ; le signe de
+progression est `+1` pour `dir == 1`, `-1` pour `dir == 2`. Le retournement se fait avec
+`dir = 3 - dir`.
+
+## Rames
+
+`engine/fleet.py` modélise chaque rame :
+
+- état (`DWELL`, `RUNNING`, `TURNBACK`, `STOPPED`, `IMMOBILIZED`, `GARAGE`, `MAINTENANCE`,
+  `WITHDRAWN`) et état technique (traction, portes, liaison, freinage, CVC) ;
+- mission, destination, plan d'arrêts (arrivée/départ théoriques), retard, départ réel ;
+- cinématique : accélération/freinage limités, vitesse commerciale, adhérence, facteur de
+  vitesse lié à l'état technique, ordre de marche PCC (`speed_override`) ;
+- arrêt à quai : temps de base + affluence + pénalité d'équipement + porte isolée ;
+- charge et voyageurs, embarquement/débarquement, historique des événements.
+
+Le plan est construit à l'insertion ; chaque arrêt consommé met à jour l'horaire. Le retard
+est la différence entre l'heure réelle et l'horaire théorique ; il se propage aux arrêts
+suivants et aux rames derrière via l'espacement au départ.
+
+## Prise de service
+
+Deux mécanismes garantissent un intervalle régulier dès l'ouverture :
+
+- **Placement sur cycle** : `Simulation._cycle_timeline()` décrit un cycle complet en
+  intervalles de marche, d'arrêt et de retournement ; `_place_train_at_phase()` répartit les
+  rames sur ce cycle à `cycle / nombre de rames`. Une rame peut donc démarrer à quai, entre
+  deux stations ou en retournement, avec un plan et une vitesse cohérents avec sa phase.
+- **Plan aligné** : `begin_trip()` construit le plan à partir de la station courante
+  (`next_idx - sign`) et non de la station suivante. Le premier départ théorique est aligné
+  sur le `dwell_left` réel, ce qui supprime le décalage d'un arrêt et les faux retards.
+
+En **journée complète**, `_setup_service()` programme les insertions en alternance nord/sud
+à `headway / 2` : chaque sens reçoit une rame tous les `headway` et les deux directions
+ouvrent en même temps. Les rames entrent avec un plan dont le premier départ correspond à
+leur départ réel.
+
+## Régulation
+
+- **Espacement minimal** : un départ ne peut précéder le précédent départ du même quai de
+  `0,88 × intervalle cible` ; sinon la rame attend (`waiting_schedule`).
+- **ATO** : réduction d'arrêt progressive si la rame est en retard (jusqu'à 12 s), marge de
+  5 % sur les temps de parcours pour absorber les aléas.
+- **Intervalle cible** : `set_headway` recalcule le nombre de rames nécessaires
+  (`cycle / intervalle`), sans modifier le parc.
+- **Insertion** : une rame de réserve est placée au terminus nord ou sud prévu par le plan
+  de mise en service, puis rejoint son plan.
+- **Retrait** : la rame termine son trajet vers le terminus nord, puis est garée.
+- **Restrictions** : une limitation de vitesse sur un segment augmente réellement le temps de
+  parcours et peut décaler les missions suivantes.
+- **Accès station** : `CLOSED` supprime la desserte et l'affluence ; `RESTRICTED` réduit
+  l'affluence et allonge les arrêts.
+
+## Incidents et alarmes
+
+`engine/incidents.py` définit 15 types (`door_fault`, `traction_defect`, `comms_lost`,
+`passenger_alarm`, `immobilization`, `flat_wheel`, `escalator_fault`, `lift_fault`,
+`psd_fault`, `crowding`, `switch_failure`, `power_anomaly`, `signal_anomaly`,
+`track_obstruction`, `access_incident`). Chaque type possède :
+
+- une gravité, une catégorie, une description et un impact ;
+- un générateur contextuel (rame en service, station, aiguillage, canton, équipement) ;
+- des effets réversibles appliqués au moteur (état technique, blocage de canton, pénalité de
+  retournement, affluence, facteur de vitesse) ;
+- des actions PCC avec conditions et délais, une chronologie et une résolution.
+
+Les alarmes sont un canal distinct : une alarme peut exister sans incident (équipement,
+supervision) et possède ses états `ACTIVE → ACKED → RESOLVED → ARCHIVED`. Acquitter ne
+résout pas l'incident ; la résolution peut être automatique (intervention, dégagement) ou
+manuelle.
+
+Les communications (`comms.py`) sont générées par les événements et peuvent proposer des
+réponses dont l'effet est appliqué au moteur.
+
+## Instantané et protocole
+
+Messages JSON (texte WebSocket) :
+
+```json
+{"type":"hello","protocol":1,"server":{...},"modes":[...],"presets":{...},"config":{...}}
+{"type":"snapshot","seq":123,"sim":{...},"line":{...},"trains":[...],"kpi":{...},
+ "alarms":[...],"incidents":[...],"comms":[...],"journal":[...],"history":[...],
+ "report":null,"events":[{"seq":124,"type":"alarm","payload":{...}}]}
+{"type":"command","id":7,"cmd":"set_headway","args":{"seconds":160}}
+{"type":"command_result","id":7,"ok":true,"headway":160,"required":23}
+```
+
+L'interface conserve le snapshot précédent pour interpoler les positions des rames entre deux
+diffusions (230 ms), ce qui rend le mouvement fluide sans augmenter la fréquence moteur.
+
+## Persistance
+
+SQLite (`engine/persistence.py`), tables `sessions` et `reports` :
+
+- `sessions` : nom, mode, dates, heure simulée, jour, charge utile JSON complète, indicateur
+  de sauvegarde automatique ;
+- `reports` : nom de session, jour, date de création, bilan JSON.
+
+`Simulation.export_state` sérialise la configuration, les rames, les plans, les stations,
+les équipements, les segments, les aiguillages, le dépôt, les alarmes, les communications,
+les incidents, les statistiques, les insertions/retraits planifiés et le journal.
+`import_state` restaure l'ensemble et recalcule les index dérivés.
+
+## Interface
+
+- Modules ES natifs, aucune étape de build.
+- `store.js` conserve le dernier snapshot et expose des sélecteurs.
+- `transport.js` utilise `window.pcc` (Electron) ou `window.PCC_DEV.ws` (navigateur).
+- `synoptic.js` construit le SVG une fois puis met à jour les attributs (rames, signaux,
+  affluence, défauts) ; zoom/pan et sélection.
+- `panels.js` rend le bandeau, les rails, le dock et la bande de sélection ; les listes
+  conservent leur position de défilement.
+- `dialogs.js` rend les fiches, le tableau de bord, les sauvegardes, les bilans et l'aide.
+- `app.js` orchestre le rendu (environ 4 Hz pour les panneaux, 1 Hz pour le dock), les
+  commandes, les toasts, les événements et les raccourcis.
+- `charts.js` dessine les courbes sur canvas, sans dépendance.
+
+## Sécurité et limites
+
+- Le moteur ne se lie qu'à `127.0.0.1`, jeton aléatoire par lancement, en-tête injecté par la
+  passerelle ; CSP `default-src 'self'`, aucune ressource distante.
+- Aucune télémétrie, aucun accès réseau sortant à l'exécution.
+- Le simulateur est **fictif et pédagogique** : les procédures de sécurité sont des
+  abstractions, pas une reproduction d'un système réel.
+- Le binaire Windows doit être compilé sur Windows ; voir [COMPILATION.md](COMPILATION.md).

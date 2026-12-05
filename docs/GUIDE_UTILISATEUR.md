@@ -1,0 +1,178 @@
+# Guide utilisateur
+
+## Prendre son service
+
+1. Ouvrir l'application : le moteur démarre et le PCC affiche l'exploitation en cours.
+2. Vérifier le bandeau supérieur (état de ligne, rames, retards, incidents, alarmes).
+3. Consulter les alarmes et l'onglet **ÉQUIPEMENTS**.
+4. Choisir un mode via **SESSION** si l'on veut une autre situation :
+   - **Exploitation libre** : service en cours, aucune consigne ;
+   - **Journée complète** : 05:30 → fin de service, mise en service progressive et bilan ;
+   - **Mode incidents** : rame immobilisée + aiguillage défaillant à traiter ;
+   - **Entraînement** : consignes et explications des conséquences ;
+   - **Horaires perturbés** : retards, rame dégradée, restriction de vitesse ;
+   - **Personnalisation** : stations, parc, intervalle, affluence, incidents, horaires.
+
+Le moteur démarre le service et fait circuler les rames sans intervention. L'agent PCC
+surveille, régule et traite les anomalies ; il n'a pas à faire avancer les trains.
+
+À la prise de service, les rames sont réparties sur un cycle complet (marche, arrêts,
+retournements) pour que l'intervalle soit régulier dès les premières minutes. En **journée
+complète**, une rame entre en service toutes les demi-intervalles en alternance aux terminus
+nord et sud ; chaque sens reçoit donc une rame tous les intervalles cibles. Les deux sens
+sont ouverts dès les premières minutes et l'intervalle est tenu sans attente artificielle au
+terminus. Les modes qui démarrent en cours de service placent les
+rames à quai ou entre deux stations, avec un plan d'arrêts cohérent.
+
+## Les zones de l'écran
+
+### Bandeau supérieur
+
+Heure réelle, heure simulée, date et jour d'exploitation, phase (pointe, heure creuse…),
+état général, mode, rames en ligne, retards, incidents, régularité, ponctualité, intervalle,
+alarmes. Les boutons `❚❚ ×1 ×2 ×5 ×10` pilotent le temps ; **TABLEAU DE BORD**,
+**SAUVEGARDES**, **SESSION** et **?** ouvrent les fenêtres correspondantes.
+
+### Rail gauche
+
+Indicateurs de synthèse (intervalle moyen, cible et rames requises, retard moyen,
+disponibilité, régularité, voyageurs) puis la liste des rames. Le filtre cherche par
+identifiant, mission, état ou prochaine station. Un clic ouvre la fiche de la rame.
+
+### Synoptique central
+
+Représentation schématique à double voie : stations, quais, signaux, cantons, aiguillages,
+zones de retournement, dépôt et rames. Les rames sont colorées selon leur retard
+(vert / jaune / rouge / immobilisée). Les barres verticales sous les stations indiquent
+l'affluence ; un point rouge signale un équipement en défaut.
+
+- **Molette** : zoom centré sur le curseur.
+- **Glisser** : déplacement.
+- **Clic** sur une rame, une station ou un aiguillage : fiche détaillée.
+- **SUIVI** ou touche `F` : la vue suit la rame sélectionnée.
+- **SUD / CENTRE / NORD** : cadrages rapides ; **AJUSTER** : vue d'ensemble.
+- **STATIONS / SIGNAUX / DÉTAILS / DÉPÔT** : calques d'affichage.
+
+### Rail droit
+
+Onglets **ALARMES** et **INCIDENTS**.
+
+Une alarme possède un code, une priorité (INFO, ATTENTION, DÉFAUT, CRITIQUE), une origine,
+une description et un état (`ACTIVE`, `ACKED`, `RESOLVED`, `ARCHIVED`). **ACQUITTER** prend
+acte de l'alarme sans résoudre la cause ; **ARCHIVER** masque une alarme déjà résolue.
+Le filtre affiche les alarmes actives, toutes, ou par priorité. **TOUT ACQUITTER** agit sur
+toutes les alarmes actives.
+
+Un incident possède un identifiant, une gravité, une catégorie, une origine, un impact, un
+état et une chronologie. Cliquer sur une carte ouvre sa fiche.
+
+### Dock inférieur
+
+- **JOURNAL** : chronologie horodatée des événements (trafic, régulation, incidents,
+  maintenance, communications).
+- **COMMUNICATIONS** : messages des agents de station, de la maintenance, de l'exploitation
+  et du système. Certains proposent des réponses à choix ; la réponse est enregistrée et
+  peut déclencher une action réelle.
+- **RÉGULATION** : intervalle cible, rames de réserve, restrictions de vitesse, accès aux
+  stations, acquittement global, rappel des règles automatiques.
+- **ÉQUIPEMENTS** : table de tous les équipements supervisés, filtre, état et intervention.
+
+## Fiches et fenêtres
+
+### Fiche rame
+
+Synthèse (mission, sens, position, vitesse, prochaine station, retard, départs théorique et
+réel, charge, retardement), horaires de la mission, état technique (traction, portes,
+liaison, freinage, CVC), odomètre, dessertes, voyageurs transportés et historique.
+
+Actions disponibles selon l'état :
+
+- **RETARDER 60 s / 3 MIN** : retient le départ à quai (ou en retournement) ;
+- **LEVER LE RETARDEMENT** ;
+- **TENTER UN REDÉMARRAGE** : 55 % de réussite si la traction est en défaut ;
+- **ISOLER LA PORTE** : poursuite du service avec arrêt allongé ;
+- **RÉINITIALISER LA LIAISON** : rétablit une communication perdue ;
+- **RETIRER DU SERVICE** : la rame rejoint le terminus nord puis le dépôt ;
+- **METTRE EN SERVICE** pour une rame garée.
+
+### Fiche station
+
+Code, position, affluence, allongement d'arrêt, arrêt théorique, accès, équipements en
+défaut, rames à proximité, incidents et communications liées. Boutons **ACCÈS OUVERT /
+RESTREINT / FERMER LA STATION** : une station fermée n'est plus desservie (les rames
+traversent sans ouverture des portes).
+
+### Fiche équipement
+
+Identification, type, station, état, incidents liés, impact. **ENGAGER UNE INTERVENTION**
+programme une remise en état (90 s) ; **RÉARMER** remet l'équipement en service immédiatement.
+
+### Fiche incident
+
+Gravité, état, catégorie, origine, dates, description, impact et chronologie. Les boutons
+correspondent aux actions définies pour ce type d'incident (acquitter, isoler une porte,
+dégager une rame, restreindre l'accès, renforcer l'information, etc.). Une action peut
+résoudre l'incident immédiatement ou programmer sa résolution. Les conséquences sont
+réelles : blocage de canton, allongement des retournements, hausse de l'affluence,
+ralentissement, etc.
+
+### Tableau de bord
+
+Douze indicateurs (rames, retards, ponctualité, régularité, intervalle, incidents, alarmes,
+disponibilité, kilométrage, voyageurs, état de ligne) et quatre graphiques d'historique
+(ponctualité, régularité, retard moyen, intervalle). Les derniers incidents sont listés.
+
+### Sauvegardes et bilans
+
+**SAUVEGARDER** enregistre la partie en cours avec un nom. La liste permet de **CHARGER**
+(la simulation reprend, sans pause) ou de supprimer une partie. Les bilans de journée
+enregistrés sont consultables ; un bilan est aussi généré automatiquement à la fin de la
+journée et affiché à l'écran.
+
+### Aide
+
+Rappel des raccourcis et des principes de simulation.
+
+## Réguler
+
+1. **Surveiller l'intervalle** : la cible est affichée dans RÉGULATION et le rail gauche.
+   Un intervalle trop court avec un parc insuffisant dégrade la régularité.
+2. **Retarder un départ** pour reconstituer l'espacement (fiche rame).
+3. **Modifier l'intervalle cible** : le moteur recalcule le nombre de rames nécessaires.
+4. **Insérer une rame de réserve** depuis le dépôt.
+5. **Retirer une rame** dégradée ou pour réduire le parc en fin de service.
+6. **Restreindre une vitesse** sur un canton : les temps de parcours augmentent réellement.
+7. **Fermer ou restreindre une station** en cas d'affluence ou d'incident d'accès.
+
+Une régulation efficace consiste à agir tôt sur les départs et à préférer l'isolation d'une
+porte au retrait d'une rame, coûteux en capacité.
+
+## Alarmes, incidents et communications
+
+- Acquitter une alarme ne fait que la prendre en compte : l'incident reste ouvert.
+- Un incident non traité peut se résoudre seul (dégagement automatique, intervention) ou
+  s'aggraver (retards en cascade, affluence).
+- Les messages de communication sont contextualisés par les événements réels et certains
+  attendent une réponse du PCC.
+
+## Fin de journée
+
+Le moteur clôture le service à l'heure prévue, retire progressivement les rames et génère un
+**bilan** : ponctualité, régularité, retards, incidents, décisions, kilométrage, voyageurs,
+disponibilité et stations les plus impactées. **SESSION** permet de repartir sur une nouvelle
+journée ou un autre mode.
+
+## Raccourcis
+
+| Touche | Action |
+|---|---|
+| `Espace` | Pause / reprise |
+| `1`, `2`, `5`, `0` | Vitesse ×1, ×2, ×5, ×10 |
+| `F` | Suivre la rame sélectionnée |
+| `Échap` | Fermer une fenêtre / désélectionner |
+
+## Limites assumées
+
+Ce logiciel est un simulateur **fictif et pédagogique**. Il ne reproduit pas les systèmes
+propriétaires, la signalisation réelle ni les procédures d'un exploitant. Les commandes de
+sécurité sont des abstractions avec des états et des conditions explicites.

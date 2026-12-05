@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:;">
+  <title>PCC — Ligne H Horizon</title>
+  <link rel="stylesheet" href="css/theme.css">
+  <link rel="stylesheet" href="css/layout.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/synoptic.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="30" height="30">
+          <rect x="2" y="2" width="28" height="28" rx="4" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M8 24V9h4l4 7 4-7h4v15h-3.4V14.4L16 21l-4.6-6.6V24z" fill="currentColor"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <div class="brand-title">PCC — LIGNE H <span class="brand-soft">HORIZON</span></div>
+        <div class="brand-sub">Poste de commande centralisé · Métro automatique</div>
+      </div>
+    </div>
+
+    <div class="clock-block">
+      <div class="sim-clock" id="sim-clock">--:--:--</div>
+      <div class="sim-meta">
+        <span id="sim-date">--/--/----</span>
+        <span class="divider-dot"></span>
+        <span id="sim-day">JOUR 1</span>
+      </div>
+      <span class="phase-badge" id="phase-badge">CONNEXION</span>
+    </div>
+
+    <div class="top-kpis" id="top-kpis"></div>
+
+    <div class="top-actions">
+      <div class="speed-group" role="group" aria-label="Vitesse de simulation">
+        <button class="speed-btn" data-speed="0" title="Pause (Espace)">❚❚</button>
+        <button class="speed-btn active" data-speed="1" title="Vitesse normale">×1</button>
+        <button class="speed-btn" data-speed="2" title="Accélération ×2">×2</button>
+        <button class="speed-btn" data-speed="5" title="Accélération ×5">×5</button>
+        <button class="speed-btn" data-speed="10" title="Accélération ×10">×10</button>
+      </div>
+      <div class="menu-group">
+        <button class="btn ghost" id="btn-dashboard" title="Tableau de bord">TABLEAU DE BORD</button>
+        <button class="btn ghost" id="btn-saves" title="Sauvegardes">SAUVEGARDES</button>
+        <button class="btn ghost" id="btn-session" title="Nouvelle session">SESSION</button>
+        <button class="btn ghost icon" id="btn-help" title="Aide et raccourcis">?</button>
+      </div>
+    </div>
+
+    <div class="real-clock" title="Heure réelle">
+      <span class="label">RÉEL</span>
+      <span class="mono" id="real-clock">--:--:--</span>
+    </div>
+  </header>
+
+  <main id="workspace">
+    <aside id="left-rail" class="panel rail">
+      <div class="panel-head">
+        <span>RÉGULATION</span>
+        <span class="dim" id="mode-label">—</span>
+      </div>
+      <div class="mini-kpis" id="mini-kpis"></div>
+
+      <div class="panel-head sub">
+        <span>RAMES EN LIGNE</span>
+        <span class="mono dim" id="fleet-count">—</span>
+      </div>
+      <div class="rail-search">
+        <input id="train-search" type="search" placeholder="Filtrer : rame, mission, état…" autocomplete="off">
+      </div>
+      <div class="train-list" id="train-list"></div>
+    </aside>
+
+    <section id="center-column">
+      <div class="synoptic-toolbar">
+        <div class="tool-group">
+          <button class="tool-btn" id="zoom-out" title="Zoom arrière">−</button>
+          <button class="tool-btn" id="zoom-in" title="Zoom avant">+</button>
+          <button class="tool-btn wide" id="zoom-fit" title="Ajuster la ligne">AJUSTER</button>
+        </div>
+        <div class="tool-group">
+          <button class="tool-btn wide" id="view-sud" title="Vue terminus sud">SUD</button>
+          <button class="tool-btn wide" id="view-centre" title="Vue centre">CENTRE</button>
+          <button class="tool-btn wide" id="view-nord" title="Vue terminus nord">NORD</button>
+        </div>
+        <div class="tool-group">
+          <button class="tool-btn toggle active" data-layer="labels" title="Noms des stations">STATIONS</button>
+          <button class="tool-btn toggle active" data-layer="signals" title="Signaux et cantons">SIGNAUX</button>
+          <button class="tool-btn toggle active" data-layer="details" title="Longueurs et limites">DÉTAILS</button>
+          <button class="tool-btn toggle active" data-layer="depot" title="Dépôt et garages">DÉPÔT</button>
+        </div>
+        <div class="tool-group">
+          <button class="tool-btn toggle" id="follow-train" title="Suivre la rame sélectionnée">SUIVI</button>
+        </div>
+        <div class="spacer"></div>
+        <div class="line-caption" id="line-caption">LIGNE H — HORIZON</div>
+      </div>
+
+      <div id="synoptic-wrap">
+        <svg id="synoptic" viewBox="0 0 1880 480" preserveAspectRatio="xMidYMid meet" aria-label="Synoptique de la ligne H"></svg>
+        <div class="synoptic-legend">
+          <span><i class="lg ok"></i>à l'heure</span>
+          <span><i class="lg warn"></i>retard &gt; 60 s</span>
+          <span><i class="lg danger"></i>retard &gt; 3 min</span>
+          <span><i class="lg crit"></i>immobilisée</span>
+          <span><i class="lg sig-g"></i>vert</span>
+          <span><i class="lg sig-y"></i>jaune</span>
+          <span><i class="lg sig-r"></i>rouge</span>
+        </div>
+        <div class="synoptic-hint">Molette : zoom · Glisser : déplacer · Clic : fiche</div>
+      </div>
+
+      <div class="focus-strip" id="focus-strip">
+        <span class="focus-empty">Sélectionnez une rame, une station ou un équipement sur le synoptique.</span>
+      </div>
+    </section>
+
+    <aside id="right-rail" class="panel rail">
+      <div class="tabs" id="right-tabs">
+        <button class="tab active" data-tab="alarms">ALARMES <span class="count" id="alarm-count">0</span></button>
+        <button class="tab" data-tab="incidents">INCIDENTS <span class="count" id="incident-count">0</span></button>
+      </div>
+      <div class="rail-tools" id="alarm-tools">
+        <select id="alarm-filter" class="select small">
+          <option value="active">Actives</option>
+          <option value="all">Toutes</option>
+          <option value="CRITIQUE">Critiques</option>
+          <option value="DEFAUT">Défauts</option>
+          <option value="ATTENTION">Attention</option>
+        </select>
+        <button class="btn tiny" id="ack-all">TOUT ACQUITTER</button>
+      </div>
+      <div class="rail-list" id="alarm-list"></div>
+      <div class="rail-list hidden" id="incident-list"></div>
+    </aside>
+  </main>
+
+  <footer id="dock">
+    <div class="dock-tabs">
+      <button class="tab active" data-dock="journal">JOURNAL</button>
+      <button class="tab" data-dock="comms">COMMUNICATIONS <span class="count" id="comms-count">0</span></button>
+      <button class="tab" data-dock="regulation">RÉGULATION</button>
+      <button class="tab" data-dock="equipment">ÉQUIPEMENTS</button>
+      <span class="spacer"></span>
+      <span class="dock-status" id="dock-status">—</span>
+      <button class="tool-btn" id="dock-toggle" title="Réduire le bandeau">▾</button>
+    </div>
+    <div class="dock-body" id="dock-journal"></div>
+    <div class="dock-body hidden" id="dock-comms"></div>
+    <div class="dock-body hidden" id="dock-regulation"></div>
+    <div class="dock-body hidden" id="dock-equipment"></div>
+  </footer>
+
+  <div id="statusbar">
+    <span class="conn"><i id="conn-dot" class="dot"></i><span id="conn-label">Connexion…</span></span>
+    <span class="sep"></span>
+    <span id="engine-info" class="mono">moteur —</span>
+    <span class="sep"></span>
+    <span id="session-label">Session —</span>
+    <span class="spacer"></span>
+    <span id="hint-label">Espace : pause · 1/2/5/0 : vitesse · Échap : fermer</span>
+  </div>
+</div>
+
+<div id="modal-root"></div>
+<div id="toast-root" aria-live="polite"></div>
+
+<div id="boot-overlay">
+  <div class="boot-card">
+    <div class="boot-mark">H</div>
+    <h1>PCC — LIGNE H</h1>
+    <p>Initialisation du poste de commande centralisé</p>
+    <div class="boot-bar"><span id="boot-progress"></span></div>
+    <div class="boot-status" id="boot-status">Connexion au moteur de simulation…</div>
+    <button class="btn ghost hidden" id="boot-retry">RÉESSAYER</button>
+  </div>
+</div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

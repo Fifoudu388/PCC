@@ -1,0 +1,131 @@
+/* ==========================================================================
+   PCC — Ligne H · thème industriel
+   ========================================================================== */
+:root {
+  --bg:        #0a0e12;
+  --bg-1:      #10151b;
+  --bg-2:      #151c24;
+  --bg-3:      #1b242e;
+  --bg-4:      #223040;
+  --bg-5:      #2a3a4a;
+  --line:      #22303c;
+  --line-2:    #2e3f4e;
+  --line-3:    #3b4f60;
+
+  --text:      #d9e2ea;
+  --text-2:    #9fb0be;
+  --text-3:    #6a7b89;
+  --text-4:    #4b5a67;
+
+  --accent:    #55c0dd;
+  --accent-2:  #2c7f97;
+  --accent-bg: rgba(85, 192, 221, 0.10);
+
+  --ok:        #3ec08c;
+  --ok-bg:     rgba(62, 192, 140, 0.12);
+  --warn:      #e3a93e;
+  --warn-bg:   rgba(227, 169, 62, 0.13);
+  --danger:    #e0605a;
+  --danger-bg: rgba(224, 96, 90, 0.13);
+  --crit:      #ff5a52;
+  --crit-bg:   rgba(255, 90, 82, 0.16);
+  --info:      #5d9fd6;
+  --info-bg:   rgba(93, 159, 214, 0.12);
+
+  --mono: "JetBrains Mono", "Cascadia Mono", "SF Mono", Consolas, "Liberation Mono", monospace;
+  --sans: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+
+  --radius: 3px;
+  --topbar-h: 66px;
+  --status-h: 24px;
+  --dock-h: 248px;
+
+  --shadow-1: 0 1px 0 rgba(255,255,255,0.03) inset;
+  --shadow-2: 0 12px 32px rgba(0,0,0,0.55);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+}
+
+body { user-select: none; }
+
+h1, h2, h3, h4 { margin: 0; font-weight: 600; }
+p { margin: 0; }
+button { font-family: inherit; color: inherit; }
+input, select, textarea { font-family: inherit; }
+a { color: var(--accent); }
+
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.dim { color: var(--text-3); }
+.hidden { display: none !important; }
+.spacer { flex: 1 1 auto; }
+.nowrap { white-space: nowrap; }
+.right { text-align: right; }
+.center { text-align: center; }
+.caps { text-transform: uppercase; letter-spacing: 0.08em; }
+
+::selection { background: rgba(85, 192, 221, 0.3); }
+
+/* Barres de défilement */
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: #2b3a47;
+  border-radius: 6px;
+  border: 2px solid var(--bg-1);
+}
+::-webkit-scrollbar-thumb:hover { background: #3d5468; }
+::-webkit-scrollbar-corner { background: transparent; }
+
+/* Focus visible, sobre et lisible */
+:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* États sémantiques */
+.tone-info { color: var(--info); }
+.tone-ok { color: var(--ok); }
+.tone-warn { color: var(--warn); }
+.tone-danger { color: var(--danger); }
+.tone-crit { color: var(--crit); }
+.tone-mute { color: var(--text-3); }
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 2px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-3);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.pill .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+.pill.ok { color: var(--ok); border-color: rgba(62,192,140,0.35); background: var(--ok-bg); }
+.pill.warn { color: var(--warn); border-color: rgba(227,169,62,0.35); background: var(--warn-bg); }
+.pill.danger { color: var(--danger); border-color: rgba(224,96,90,0.4); background: var(--danger-bg); }
+.pill.crit { color: var(--crit); border-color: rgba(255,90,82,0.45); background: var(--crit-bg); }
+.pill.info { color: var(--info); border-color: rgba(93,159,214,0.35); background: var(--info-bg); }
+.pill.accent { color: var(--accent); border-color: rgba(85,192,221,0.35); background: var(--accent-bg); }
+.pill.muted { color: var(--text-3); }

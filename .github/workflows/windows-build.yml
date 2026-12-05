@@ -1,0 +1,174 @@
+name: Windows — moteur et installateur
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Compiler PCC Ligne H (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Afficher les versions
+        run: |
+          node --version
+          npm --version
+          python --version
+          python -m pip --version
+
+      - name: Publier le démarrage CI
+        continue-on-error: true
+        run: python tools/ci_report.py start
+
+      - name: Installer les dépendances Node
+        id: install
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci/logs
+          npm ci 2>&1 | tee ci/logs/npm-ci.log
+
+      - name: S'assurer que le binaire Electron est présent
+        id: electron_binary
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci/logs
+          node node_modules/electron/install.js 2>&1 | tee ci/logs/electron-install.log
+
+      - name: Installer PyInstaller
+        id: pyinstaller
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci/logs
+          python -m pip install --upgrade pip pyinstaller 2>&1 | tee ci/logs/pip-install.log
+
+      - name: Tester le moteur
+        id: tests
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci/logs
+          python -m unittest discover -s engine/tests -t . -v 2>&1 | tee ci/logs/unit-tests.log
+
+      - name: Compiler le moteur Python
+        id: engine_build
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci/logs
+          npm run engine:build 2>&1 | tee ci/logs/engine-build.log
+
+      - name: Tester le moteur empaqueté (WebSocket, snapshot, commande)
+        id: engine_smoke
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ci/logs
+          python tools/smoke_engine.py dist-engine --report build/engine-smoke.json 2>&1 | tee ci/logs/engine-smoke.log
+
+      - name: Générer l'installateur Windows
+        id: installer
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          set -o pipefail
+          mkdir -p ci/logs
+          npx electron-builder --win nsis --publish never 2>&1 | tee ci/logs/electron-builder.log
+
+      - name: Tester l'application Electron empaquetée
+        id: electron_smoke
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "ci/logs" | Out-Null
+          try {
+            $exe = Get-ChildItem -Path "dist\win-unpacked" -Filter "*.exe" |
+              Where-Object { $_.Name -notlike "Uninstall*" } |
+              Select-Object -First 1
+            if (-not $exe) { throw "Application empaquetée introuvable dans dist\win-unpacked" }
+
+            $report = Join-Path $PWD "build\electron-smoke.json"
+            $reportArg = "--smoke-report=`"$report`""
+            $process = Start-Process -FilePath $exe.FullName `
+              -ArgumentList @("--smoke-test", $reportArg) `
+              -RedirectStandardOutput "ci/logs/electron-smoke.out" `
+              -RedirectStandardError "ci/logs/electron-smoke.err" `
+              -Wait -PassThru
+
+            Write-Host "Code de sortie Electron : $($process.ExitCode)"
+            if (-not (Test-Path $report)) { throw "Rapport de fumée Electron absent : $report" }
+            Get-Content $report
+
+            $result = Get-Content $report -Raw | ConvertFrom-Json
+            if (-not $result.ok) { throw "Le test de fumée Electron a échoué (ok=false)" }
+            if ($process.ExitCode -ne 0) {
+              throw "Electron a quitté avec le code $($process.ExitCode)"
+            }
+          } catch {
+            $_ | Out-String | Set-Content "ci/logs/electron-smoke-error.log"
+            throw
+          }
+
+      - name: Publier les artefacts
+        id: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pcc-ligne-h-windows
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+            dist/latest.yml
+            dist-engine/pcc-engine.exe
+            build/engine-smoke.json
+            build/electron-smoke.json
+            ci/logs
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Publier l'état CI (branche)
+        if: always()
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+          STEP_INSTALL: ${{ steps.install.outcome }}
+          STEP_ELECTRON_BINARY: ${{ steps.electron_binary.outcome }}
+          STEP_PYINSTALLER: ${{ steps.pyinstaller.outcome }}
+          STEP_TESTS: ${{ steps.tests.outcome }}
+          STEP_ENGINE_BUILD: ${{ steps.engine_build.outcome }}
+          STEP_ENGINE_SMOKE: ${{ steps.engine_smoke.outcome }}
+          STEP_INSTALLER: ${{ steps.installer.outcome }}
+          STEP_ELECTRON_SMOKE: ${{ steps.electron_smoke.outcome }}
+          STEP_UPLOAD: ${{ steps.upload.outcome }}
+        run: python tools/ci_report.py final

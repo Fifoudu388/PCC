@@ -1,0 +1,39 @@
+appId: fr.ligneh.pcc
+productName: PCC Ligne H
+copyright: "Simulateur indépendant et fictif — 2026"
+
+directories:
+  output: dist
+  buildResources: build
+
+files:
+  - electron/**/*
+  - renderer/**/*
+  - tools/host.mjs
+  - package.json
+
+asar: true
+
+extraResources:
+  - from: dist-engine
+    to: engine
+    filter:
+      - "**/*"
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.png
+  requestedExecutionLevel: asInvoker
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: PCC Ligne H
+  deleteAppDataOnUninstall: false
+  artifactName: PCC-Ligne-H-Setup-${version}.${ext}
