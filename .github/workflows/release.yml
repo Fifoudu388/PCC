@@ -1,0 +1,92 @@
+name: Release — pièces jointes Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release à compléter"
+        required: true
+        default: "v1.0.0"
+      run_id:
+        description: "Run Windows dont l'artefact pcc-ligne-h-windows est publié"
+        required: true
+        default: "47512716726"
+      expected_sha256:
+        description: "SHA-256 attendu de l'installateur (vide pour désactiver le contrôle)"
+        required: false
+        default: "5d85a2712abb06fc5b3edf99383e945445568cfb3ab9f70a42db4aafcb3d9344"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish-assets:
+    name: Attacher l'installateur et les rapports
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Récupérer l'artefact du run Windows
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" \
+            --repo "${{ github.repository }}" \
+            --name pcc-ligne-h-windows \
+            --dir staging
+          find staging -maxdepth 2 -type f -printf '%p %s octets\n' | sort
+
+      - name: Vérifier l'installateur
+        env:
+          EXPECTED: ${{ inputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+          exe=$(ls staging/dist/*.exe | head -n 1)
+          echo "Installateur : $exe ($(stat -c %s "$exe") octets)"
+          sha=$(sha256sum "$exe" | cut -d' ' -f1)
+          echo "SHA-256 calculé : $sha"
+          if [ -n "$EXPECTED" ] && [ "$sha" != "$EXPECTED" ]; then
+            echo "::error::SHA-256 inattendu : $sha (attendu $EXPECTED)"
+            exit 1
+          fi
+
+      - name: Publier les pièces jointes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          files=()
+          for f in \
+            staging/dist/*.exe \
+            staging/dist/*.blockmap \
+            staging/dist/latest.yml \
+            staging/build/engine-smoke.json \
+            staging/build/electron-smoke.json \
+            staging/ci/logs/engine-smoke.log \
+            staging/ci/logs/electron-smoke.out \
+            staging/ci/logs/electron-smoke.err \
+            staging/ci/logs/unit-tests.log \
+            staging/ci/logs/electron-builder.log \
+            staging/ci/logs/engine-build.log \
+            staging/ci/logs/npm-ci.log \
+            staging/ci/logs/pip-install.log; do
+            if [ -f "$f" ]; then files+=("$f"); fi
+          done
+          printf 'Pièces jointes :\n'; printf ' - %s\n' "${files[@]}"
+          gh release upload "$TAG" "${files[@]}" \
+            --repo "${{ github.repository }}" \
+            --clobber
+
+      - name: Résumer la release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --repo "${{ github.repository }}" \
+            --json tagName,isDraft,isPrerelease,assets \
+            --jq '.assets[] | "\(.name)\t\(.size) octets\t\(.state)"'
