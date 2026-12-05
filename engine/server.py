@@ -8,7 +8,7 @@ import sys
 import time
 import traceback
 
-from . import ws
+from . import __version__, ws
 from .config import MODE_PRESETS, preset_config
 from .persistence import Storage
 from .simulation import Simulation
@@ -140,7 +140,7 @@ class SimServer:
             "type": "hello",
             "protocol": PROTOCOL_VERSION,
             "server": {"pid": os.getpid(), "started": self._started,
-                       "version": "1.0.0"},
+                       "version": __version__},
             "modes": [
                 {"id": key, "label": value["label"],
                  "description": value["description"]}

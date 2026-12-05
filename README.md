@@ -52,7 +52,7 @@ autonome** (PyInstaller). L'utilisateur final n'a ni Python ni Node.js à instal
 ```bash
 npm install          # Electron + electron-builder (à faire une fois)
 npm run engine:build # produit dist-engine/pcc-engine(.exe)
-npm run dist:win     # produit dist/PCC-Ligne-H-Setup-1.0.0.exe
+npm run dist:win     # produit dist/PCC-Ligne-H-Setup-1.0.1.exe
 ```
 
 La compilation Windows (installateur NSIS, raccourci bureau) peut être lancée localement sur
@@ -62,7 +62,7 @@ produit l'installateur sur un runner Windows.
 
 1. Onglet **Actions** → **Windows — moteur et installateur** → **Run workflow** ;
 2. ou pousser sur `main` ;
-3. ou pousser un tag `v1.0.0` ;
+3. ou pousser un tag `v1.0.1` ;
 4. télécharger l'artefact `pcc-ligne-h-windows` (installateur, moteur, rapports de test).
 
 La procédure locale complète, les prérequis et les variables sont dans

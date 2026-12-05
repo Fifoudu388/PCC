@@ -1,6 +1,6 @@
 {
   "name": "pcc-ligne-h",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Simulateur professionnel de poste de commande centralisé — ligne de métro automatique fictive",
   "author": "PCC Ligne H",

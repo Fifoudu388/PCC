@@ -3,6 +3,10 @@
    ========================================================================== */
 #app {
   display: grid;
+  /* Une seule colonne, bornée à la largeur de la fenêtre : sans cela la piste
+     implicite `auto` s'élargit au contenu de la barre supérieure et pousse la
+     barre d'alarmes hors de l'écran sur les résolutions inférieures à 1920. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--topbar-h) minmax(0, 1fr) var(--dock-h) var(--status-h);
   height: 100vh;
   width: 100vw;
@@ -506,17 +510,18 @@ body.dock-collapsed .dock-body { display: none; }
 @media (max-width: 1720px) {
   #workspace { grid-template-columns: 252px minmax(0, 1fr) 322px; }
   .brand { min-width: 264px; padding-right: 12px; }
-  .top-kpi { padding: 0 9px; min-width: 68px; }
+  .real-clock { display: none; }
+  .top-kpi { padding: 0 6px; min-width: 64px; flex: 0 0 auto; }
+  .top-kpi:nth-child(6) { display: none; }
   .top-kpi .k-value { font-size: 13px; }
   .menu-group .btn { padding: 0 8px; font-size: 9px; }
+  .menu-group #btn-session { display: none; }
 }
 @media (max-width: 1500px) {
-  .real-clock { display: none; }
   #workspace { grid-template-columns: 228px minmax(0, 1fr) 300px; }
   .brand-sub { display: none; }
   .brand { min-width: 220px; }
   .top-kpi:nth-child(n+6) { display: none; }
-  .menu-group #btn-session { display: none; }
 }
 @media (max-width: 1280px) {
   #workspace { grid-template-columns: 0 minmax(0, 1fr) 292px; }
