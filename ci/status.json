@@ -1,83 +1,24 @@
 {
-  "phase": "final",
-  "status": "cancelled",
+  "phase": "start",
+  "status": "running",
   "repository": "Fifoudu388/PCC",
-  "runId": "47511733199",
+  "runId": "47512716726",
   "runAttempt": "1",
-  "runUrl": "https://github.com/Fifoudu388/PCC/actions/runs/47511733199",
-  "sha": "a6805bfd75cca4e3d3ff576114804c8d344e3898",
+  "runUrl": "https://github.com/Fifoudu388/PCC/actions/runs/47512716726",
+  "sha": "7c83cbd9ef32431b8a893da8a3422ed5546a2d1a",
   "ref": "refs/heads/main",
   "ciBranch": "ci/windows-current",
-  "startedAt": "2026-12-05T10:54:45+00:00",
-  "updatedAt": "2026-12-05T11:00:26+00:00",
-  "steps": {
-    "install": "success",
-    "electron_binary": "success",
-    "pyinstaller": "success",
-    "tests": "success",
-    "engine_build": "success",
-    "engine_smoke": "success",
-    "installer": "success",
-    "electron_smoke": "cancelled",
-    "upload": "success"
-  },
+  "startedAt": "2026-12-05T11:06:25+00:00",
+  "updatedAt": "2026-12-05T11:06:25+00:00",
+  "steps": {},
   "artifact": {
     "name": "pcc-ligne-h-windows",
     "retentionDays": 30
   },
   "reports": {
-    "engine": {
-      "ok": true,
-      "binary": "D:\\a\\PCC\\PCC\\dist-engine\\pcc-engine.exe",
-      "pid": 6888,
-      "port": 49940,
-      "protocol": 1,
-      "hello": true,
-      "trains": 24,
-      "mode": "free",
-      "commandOk": true,
-      "elapsedMs": 750
-    },
-    "electron": {
-      "ok": true,
-      "at": "2026-12-05T10:56:57.088Z",
-      "platform": "win32",
-      "electron": "33.4.11",
-      "elapsedMs": 1685,
-      "engine": {
-        "port": 49999,
-        "pid": 2196,
-        "protocol": 1,
-        "alive": true
-      },
-      "checks": {
-        "preload": true,
-        "hello": true,
-        "snapshot": true,
-        "commandResult": true,
-        "commandOk": true,
-        "sequence": 4,
-        "trains": 24,
-        "mode": "free",
-        "overall": "NORMAL",
-        "simClock": "08:00:01",
-        "clockText": "08:00:01",
-        "synoptic": true,
-        "synopticNodes": 1,
-        "bootVisible": false,
-        "connection": {
-          "state": "connected",
-          "message": "Moteur connecté"
-        },
-        "uiRendered": true
-      },
-      "rendererErrors": []
-    }
+    "engine": null,
+    "electron": null
   },
-  "installer": {
-    "file": "PCC-Ligne-H-Setup-1.0.0.exe",
-    "size": 91207709,
-    "sha256": "8d1190aaf38d13df42e5c5abf123153856b161174f3ca90c2821d1983b81b22a"
-  },
+  "installer": null,
   "installerCommitted": false
 }
