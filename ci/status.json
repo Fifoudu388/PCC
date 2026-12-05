@@ -1,0 +1,23 @@
+{
+  "phase": "start",
+  "status": "running",
+  "repository": "Fifoudu388/PCC",
+  "runId": "47509445157",
+  "runAttempt": "1",
+  "runUrl": "https://github.com/Fifoudu388/PCC/actions/runs/47509445157",
+  "sha": "a2c44f56de686f243614161fffdedcace8b73d19",
+  "ref": "refs/heads/main",
+  "startedAt": "2026-12-05T10:27:37+00:00",
+  "updatedAt": "2026-12-05T10:27:37+00:00",
+  "steps": {},
+  "artifact": {
+    "name": "pcc-ligne-h-windows",
+    "retentionDays": 30
+  },
+  "reports": {
+    "engine": null,
+    "electron": null
+  },
+  "installer": null,
+  "installerCommitted": false
+}
