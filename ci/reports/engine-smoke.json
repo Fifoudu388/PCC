@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "binary": "D:\\a\\PCC\\PCC\\dist-engine\\pcc-engine.exe",
+  "pid": 3848,
+  "port": 52940,
+  "protocol": 1,
+  "hello": true,
+  "trains": 24,
+  "mode": "free",
+  "commandOk": true,
+  "elapsedMs": 860
+}

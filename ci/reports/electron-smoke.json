@@ -1,0 +1,35 @@
+{
+  "ok": true,
+  "at": "2026-12-06T17:40:22.256Z",
+  "platform": "win32",
+  "electron": "33.4.11",
+  "elapsedMs": 1470,
+  "engine": {
+    "port": 50562,
+    "pid": 4848,
+    "protocol": 1,
+    "alive": true
+  },
+  "checks": {
+    "preload": true,
+    "hello": true,
+    "snapshot": true,
+    "commandResult": true,
+    "commandOk": true,
+    "sequence": 4,
+    "trains": 24,
+    "mode": "free",
+    "overall": "NORMAL",
+    "simClock": "08:00:01",
+    "clockText": "08:00:01",
+    "synoptic": true,
+    "synopticNodes": 1,
+    "bootVisible": false,
+    "connection": {
+      "state": "connected",
+      "message": "Moteur connecté"
+    },
+    "uiRendered": true
+  },
+  "rendererErrors": []
+}
