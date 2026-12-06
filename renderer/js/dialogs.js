@@ -53,11 +53,29 @@ export function closeDialog() { closeModal(); }
 export function refreshDialogs(store, ui, now = performance.now()) {
   if (!current || !current.live || !current.render) return;
   if (now - lastRefresh < 650) return;
+  // Ne pas reconstruire la fenêtre pendant une saisie : le champ perdrait
+  // le focus et le curseur à chaque rafraîchissement.
+  const active = document.activeElement;
+  if (active && current.body?.contains(active)
+      && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) return;
+  // Une télécommande armée attend une confirmation : ne pas remplacer le bouton.
+  if (current.body?.querySelector('[data-armed="1"]')) return;
   lastRefresh = now;
   const scrollTop = current.body.scrollTop;
   if (!current.body.isConnected) return;
+  // Conserver aussi le défilement interne des tables et listes : sans cela,
+  // les 22 rames et 22 stations du pupitre central revenaient à la première ligne.
+  const scrolled = [...current.body.querySelectorAll(".tc-table, .history-list, .plan-list")];
+  const positions = scrolled.map((node) => ({ top: node.scrollTop, left: node.scrollLeft }));
   current.body.innerHTML = current.render(store, ui);
   current.body.scrollTop = scrollTop;
+  [...current.body.querySelectorAll(".tc-table, .history-list, .plan-list")]
+    .forEach((node, index) => {
+      const pos = positions[index];
+      if (!pos) return;
+      node.scrollTop = pos.top;
+      node.scrollLeft = pos.left;
+    });
   current.after?.(store, ui, current.body);
 }
 
@@ -88,13 +106,9 @@ function trainHtml(store, ui, id) {
     const cls = state === "OK" ? "ok" : state === "ISOLATED" ? "warn" : "danger";
     return `<span class="pill ${cls}" style="height:17px;font-size:8.5px">${escapeHtml(label)} ${state}</span>`;
   };
+  const active = !["GARAGE", "MAINTENANCE", "WITHDRAWN"].includes(train.state);
   const actions = [];
-  if (!["GARAGE", "MAINTENANCE", "WITHDRAWN"].includes(train.state)) {
-    actions.push(`<button class="btn tiny" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "hold", seconds: 60 })}'>RETARDER 60 s</button>`);
-    actions.push(`<button class="btn tiny ghost" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "hold", seconds: 180 })}'>RETARDER 3 MIN</button>`);
-    if (train.hold_until) {
-      actions.push(`<button class="btn tiny ok" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "release" })}'>LEVER LE RETARDEMENT</button>`);
-    }
+  if (active) {
     if (train.state === "IMMOBILIZED" || (train.faults || []).includes("traction")) {
       actions.push(`<button class="btn tiny warn" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "restart_traction" })}'>TENTER UN REDÉMARRAGE</button>`);
     }
@@ -104,7 +118,6 @@ function trainHtml(store, ui, id) {
     if ((train.faults || []).includes("comms")) {
       actions.push(`<button class="btn tiny" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "reset_comms" })}'>RÉINITIALISER LA LIAISON</button>`);
     }
-    actions.push(`<button class="btn tiny danger" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "withdraw" })}'>RETIRER DU SERVICE</button>`);
   } else {
     actions.push(`<button class="btn tiny ok" data-cmd="insert_reserve" data-args='${JSON.stringify({ train: id })}'>METTRE EN SERVICE</button>`);
   }
@@ -117,13 +130,140 @@ function trainHtml(store, ui, id) {
       <span class="tm">${stop.dep != null ? simClockFrom(start, stop.dep) : "—"}</span>
       <span class="tm">${stop.idx === train.next_idx ? "→" : ""}</span>
     </div>`;
-  }).join("") || `<div class="reg-note">Aucun horaire actif (rame hors service).</div>`;
+  }).join("") || `<div class="reg-note">${train.service_complete ? "Service sur mesure terminé : la rame reste à quai en attente d'une nouvelle instruction." : "Aucun horaire actif (rame hors service)."}</div>`;
 
   const history = (train.history || []).slice(-10).reverse().map((h) =>
     `<div class="history-item ${h.kind || ""}"><span class="ht">${simClockFrom(start, h.t)}</span><span class="hx">${escapeHtml(h.text)}</span></div>`
   ).join("") || `<div class="reg-note">Aucun événement enregistré.</div>`;
 
+  const stations = store.line?.stations ?? [];
+  const currentStation = train.prev_station || stations[0]?.id || "";
+  const currentIdx = store.station(currentStation)?.idx ?? 0;
+  const startKey = `serviceStart-${id}`;
+  const endKey = `serviceEnd-${id}`;
+  const startValue = ui.inputs[startKey] ?? train.service_from ?? currentStation;
+  const fallbackEnd = stations[Math.min(stations.length - 1, currentIdx + 5)]?.id || stations.at(-1)?.id || "";
+  const endValue = ui.inputs[endKey] ?? train.service_to ?? train.next_station?.id ?? fallbackEnd;
+  const serviceKind = train.service_kind || "COMMERCIAL";
+  const serviceLabels = { COMMERCIAL: "COMMERCIAL", EMPTY: "SANS VOYAGEURS", TEST: "RAME D'ESSAI" };
+  const serviceTone = serviceKind === "COMMERCIAL" ? "ok" : serviceKind === "TEST" ? "warn" : "muted";
+  const serviceButton = (kind, label, cls = "") => `<button class="btn tiny ${cls} ${serviceKind === kind && !train.service_complete ? "active" : ""}"
+    data-cmd="train_service" data-args='${JSON.stringify({ train: id })}' data-fixed='${JSON.stringify({ kind })}'
+    data-input="${startKey}:start" data-input2="${endKey}:end">${label}</button>`;
+  const serviceBlock = `
+    <div class="console service-console">
+      <div class="console-head">
+        <span class="console-title">SERVICE — PROGRAMMATION SUR MESURE</span>
+        <span class="console-flag ${train.service_complete ? "crit" : serviceKind === "COMMERCIAL" ? "ok" : ""}">${train.service_complete ? "SERVICE TERMINÉ À QUAI" : escapeHtml(serviceLabels[serviceKind] || serviceKind)}</span>
+        <span class="spacer"></span>
+        <span class="console-meta">${escapeHtml(train.service_from ? store.station(train.service_from)?.code || train.service_from : "—")} → ${escapeHtml(train.service_to ? store.station(train.service_to)?.code || train.service_to : "—")}${train.speed_override ? ` · ${train.speed_override} km/h` : ""}</span>
+      </div>
+      <div class="console-grid">
+        <div class="console-group">
+          <div class="console-label">Type de service</div>
+          <div class="console-btns">
+            ${serviceButton("COMMERCIAL", "COMMERCIAL", "ok")}
+            ${serviceButton("EMPTY", "SANS VOYAGEURS")}
+            ${serviceButton("TEST", "RAME D'ESSAI", "warn")}
+          </div>
+          <div class="console-note">Sans voyageurs : aucun embarquement. Essai : vitesse limitée à 60 km/h.</div>
+        </div>
+        <div class="console-group" style="grid-column:span 2">
+          <div class="console-label">Parcours choisi — de quelle station à quelle station</div>
+          <div class="console-btns">
+            <select class="select" style="height:21px;font-size:9px;flex:1;min-width:90px" data-ui-input="${startKey}">
+              ${stations.map((s) => `<option value="${s.id}" ${s.id === startValue ? "selected" : ""}>DÉPART · ${escapeHtml(s.name)}</option>`).join("")}
+            </select>
+            <span class="console-meta">→</span>
+            <select class="select" style="height:21px;font-size:9px;flex:1;min-width:90px" data-ui-input="${endKey}">
+              ${stations.map((s) => `<option value="${s.id}" ${s.id === endValue ? "selected" : ""}>ARRIVÉE · ${escapeHtml(s.name)}</option>`).join("")}
+            </select>
+            ${serviceKind !== "COMMERCIAL" || train.service_complete || train.service_to
+              ? `<button class="btn tiny ok" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "normal_service" })}'>SERVICE NORMAL</button>` : ""}
+          </div>
+          <div class="console-note">${active ? "La rame doit être à quai à la station de départ choisie." : "Rame hors service : elle sera mise en service à la station de départ choisie."}</div>
+        </div>
+      </div>
+    </div>`;
+
+  const mode = train.drive_mode || "AUTO";
+  const modeButton = (value, label) => `<button class="btn tiny ${mode === value ? "active" : ""}"
+    data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "drive_mode", mode: value })}'>${label}</button>`;
+  const canSkip = active && train.next_station && !train.next_station.is_terminus;
+  const paKey = `train-pa-${id}`;
+  const paValue = ui.inputs[paKey] || "";
+  const holdLeft = train.hold_until ? Math.max(0, Math.round(train.hold_until - (store.sim?.t ?? 0))) : 0;
+  const tunnelEvac = train.evacuation === "TUNNEL";
+  const nearestStationM = stations.length
+    ? Math.min(...stations.map((s) => Math.abs((train.phys ?? 0) - s.km) * 1000)) : 0;
+  const tunnelReady = active && !tunnelEvac && nearestStationM > 100
+    && ["RUNNING", "STOPPED"].includes(train.state);
+  const consoleBlock = !active ? `<div class="console">
+      <div class="console-head"><span class="console-title">PUPITRE DE CONDUITE — TÉLÉCOMMANDE</span>
+        <span class="spacer"></span><span class="console-meta">RAME HORS SERVICE — COMMANDES DE CONDUITE INDISPONIBLES</span></div>
+    </div>` : `
+    <div class="console">
+      <div class="console-head">
+        <span class="console-title">PUPITRE DE CONDUITE — TÉLÉCOMMANDE</span>
+        <span class="console-flag ${tunnelEvac || train.pcc_stop ? "crit" : "ok"}">${tunnelEvac ? "ÉVACUATION TUNNEL EN COURS" : train.pcc_stop ? "ARRÊT PCC ACTIF" : "AUTOMATISME EN LIGNE"}</span>
+        <span class="spacer"></span>
+        <span class="console-meta">MODE ${mode} · ${train.doors === "OPEN" ? "PORTES OUVERTES" : "PORTES FERMÉES"} · ${Math.round(train.speed)} km/h</span>
+      </div>
+      <div class="console-grid">
+        <div class="console-group">
+          <div class="console-label">Mode de conduite</div>
+          <div class="console-btns">${modeButton("AUTO", "AUTO · ATO")}${modeButton("MANUAL", "MANUEL")}${modeButton("DEGRADED", "DÉGRADÉ")}</div>
+          <div class="console-btns">
+            ${tunnelEvac
+              ? `<button class="btn tiny ok" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "end_tunnel_evacuation" })}'>FIN D'ÉVACUATION</button>`
+              : train.pcc_stop
+              ? `<button class="btn tiny ok" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "resume" })}'>REPRISE DE CIRCULATION</button>`
+              : `<button class="btn tiny danger" data-cmd="train_action" data-confirm="1" data-args='${JSON.stringify({ train: id, action: "emergency_stop" })}'>ARRÊT D'URGENCE</button>
+                 <button class="btn tiny ghost" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "reset_train" })}'>RÉARMEMENT</button>`}
+            ${tunnelReady
+              ? `<button class="btn tiny danger" data-cmd="train_action" data-confirm="1" data-args='${JSON.stringify({ train: id, action: "tunnel_evacuation" })}'>ÉVACUATION TUNNEL</button>` : ""}
+          </div>
+          <div class="console-note">${tunnelEvac ? "Section interdite : les autres rames sont retenues en amont. Terminez l'évacuation après dégagement." : tunnelReady ? "Rame en tunnel : l'évacuation interdit la section aux autres rames." : "Évacuation tunnel disponible uniquement entre deux stations (à plus de 100 m d'un quai)."}</div>
+        </div>
+        <div class="console-group">
+          <div class="console-label">Départ à quai</div>
+          <div class="console-btns">
+            <button class="btn tiny" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "hold", seconds: 60 })}'>+ 60 s</button>
+            <button class="btn tiny" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "hold", seconds: 180 })}'>+ 3 min</button>
+            ${train.hold_until ? `<button class="btn tiny ok" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "release" })}'>LEVER</button>` : ""}
+            <button class="btn tiny ghost" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "close_doors" })}'>FERMER PORTES</button>
+            <button class="btn tiny ghost" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "open_doors" })}'>ROUVRIR</button>
+          </div>
+          <div class="console-note">${holdLeft ? `Retardement actif : ${holdLeft} s` : "Aucun retardement PCC en cours"}</div>
+        </div>
+        <div class="console-group">
+          <div class="console-label">Mission et vitesse</div>
+          <div class="console-btns">
+            ${canSkip ? `<button class="btn tiny warn" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "skip_next" })}'>NON-ARRÊT SUIVANT</button>` : ""}
+            ${train.skip_station ? `<button class="btn tiny ok" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "clear_skip" })}'>RÉTABLIR L'ARRÊT</button>` : ""}
+            <button class="btn tiny ghost" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "slow_order", kmh: 40 })}'>40</button>
+            <button class="btn tiny ghost" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "slow_order", kmh: 60 })}'>60</button>
+            <button class="btn tiny ghost" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "slow_order", kmh: 80 })}'>80</button>
+            <button class="btn tiny ghost" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "clear_slow_order" })}'>LIBÉRER</button>
+          </div>
+          <div class="console-note">Prochain arrêt : ${escapeHtml(train.next_station?.name || "—")}${train.skip_station ? " — non-arrêt demandé" : ""}${train.speed_override ? ` · ordre ${train.speed_override} km/h` : ""}</div>
+        </div>
+        <div class="console-group">
+          <div class="console-label">Annonce voyageurs</div>
+          <div class="console-btns console-pa">
+            <input class="input" data-ui-input="${paKey}" value="${escapeHtml(paValue)}" maxlength="160" placeholder="Message à bord…">
+            <button class="btn tiny" data-cmd="train_action" data-args='${JSON.stringify({ train: id, action: "announce" })}' data-input="${paKey}:text">DIFFUSER</button>
+          </div>
+          <div class="console-btns" style="margin-top:4px">
+            <button class="btn tiny danger" data-cmd="train_action" data-confirm="1" data-args='${JSON.stringify({ train: id, action: "send_depot" })}'>RETIRER DU SERVICE</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+
   return `
+    ${consoleBlock}
+    ${serviceBlock}
     <div class="detail-grid">
       <div>
         <div class="detail-section">
@@ -131,6 +271,8 @@ function trainHtml(store, ui, id) {
           <div class="detail-rows">
             <div class="detail-row"><span class="dl">État de circulation</span><span class="dv text">${escapeHtml(train.state_label)}</span></div>
             <div class="detail-row"><span class="dl">Mission commerciale</span><span class="dv">${escapeHtml(train.mission || "—")} · ${escapeHtml(train.destination || "—")}</span></div>
+            <div class="detail-row"><span class="dl">Type de service</span><span class="dv text"><span class="pill ${serviceTone}" style="height:16px;font-size:8px">${escapeHtml(serviceLabels[serviceKind] || serviceKind)}</span>${train.service_complete ? " · terminé à quai" : ""}</span></div>
+            <div class="detail-row"><span class="dl">Parcours sur mesure</span><span class="dv text">${train.service_from || train.service_to ? `${escapeHtml(store.station(train.service_from)?.name || train.service_from || "—")} → ${escapeHtml(store.station(train.service_to)?.name || train.service_to || "—")}` : "service normal"}</span></div>
             <div class="detail-row"><span class="dl">Sens</span><span class="dv text">${train.dir === 1 ? "Voie 1 — direction nord" : "Voie 2 — direction sud"}</span></div>
             <div class="detail-row"><span class="dl">Position kilométrique</span><span class="dv">${fmtNumber(train.phys, 2)} km</span></div>
             <div class="detail-row"><span class="dl">Vitesse</span><span class="dv">${Math.round(train.speed)} km/h</span></div>
@@ -140,6 +282,7 @@ function trainHtml(store, ui, id) {
             <div class="detail-row"><span class="dl">Départ théorique</span><span class="dv">${train.planned_departure != null ? simClockFrom(start, train.planned_departure) : "—"}</span></div>
             <div class="detail-row"><span class="dl">Départ réel</span><span class="dv">${train.actual_departure != null ? simClockFrom(start, train.actual_departure) : "—"}</span></div>
             <div class="detail-row"><span class="dl">Charge estimée</span><span class="dv">${Math.round((train.load || 0) * 100)} % · ${train.passengers} voyageurs</span></div>
+            <div class="detail-row"><span class="dl">Évacuation tunnel</span><span class="dv ${tunnelEvac ? "tone-danger" : ""}">${tunnelEvac ? "EN COURS" : "aucune"}</span></div>
             <div class="detail-row"><span class="dl">Retardement PCC</span><span class="dv">${train.hold_until ? "ACTIF" : "aucun"}</span></div>
           </div>
           <div class="detail-actions">${actions.join("")}</div>
@@ -180,7 +323,12 @@ function trainHtml(store, ui, id) {
 
 /* -------------------------------------------------------------- Station */
 export function openStation(store, ui, id) {
-  const m = createModal({ title: "Station", subtitle: "Supervision des quais et des équipements", wide: true });
+  const station = store.station(id);
+  const m = createModal({
+    title: station ? `Station ${station.name}` : "Station",
+    subtitle: `${id} — supervision des quais et des équipements`,
+    wide: true,
+  });
   current = { key: `station:${id}`, body: m.body, live: true, modal: m.modal };
   const render = (s, u) => stationHtml(s, u, id);
   m.body.innerHTML = render(store, ui);
@@ -200,7 +348,79 @@ function stationHtml(store, ui, id) {
     <td>${eq.state !== "OK" ? `<button class="btn tiny" data-cmd="equipment_action" data-args='${JSON.stringify({ equipment: eq.id, action: "dispatch" })}'>INTERVENIR</button>` : ""}</td>
   </tr>`).join("");
 
+  const systems = station.systems || {};
+  const psdFaults = station.equipment.filter((e) => e.type === "psd" && e.state === "DEFECT");
+  const systemButton = (system, value, label, cls = "") => `<button class="btn tiny ${cls} ${String(systems[system] || "").toUpperCase() === value ? "active" : ""}"
+    data-cmd="station_system" data-args='${JSON.stringify({ station: id, system, state: value })}'>${label}</button>`;
+  const accessButton = (value, label, cls = "") => `<button class="btn tiny ${cls} ${String(station.access || "").toUpperCase() === value ? "active" : ""}"
+    data-cmd="station_access" data-args='${JSON.stringify({ station: id, state: value })}'>${label}</button>`;
+  const emergency = (station.security || "NORMAL") !== "NORMAL";
+  const paKey = `station-pa-${id}`;
+  const paValue = ui.inputs[paKey] || "";
+  const consoleBlock = `
+    <div class="console">
+      <div class="console-head">
+        <span class="console-title">PUPITRE DE STATION — TÉLÉCOMMANDE</span>
+        <span class="console-flag ${emergency ? "crit" : "ok"}">${emergency ? `MODE SÉCURITÉ · ${escapeHtml(station.security)}` : "EXPLOITATION NORMALE"}</span>
+        <span class="spacer"></span>
+        <span class="console-meta">${escapeHtml(station.code)} · ${escapeHtml(station.access)} · AFFLUENCE ${Math.round(station.crowd)} %</span>
+      </div>
+      <div class="console-grid">
+        <div class="console-group">
+          <div class="console-label">Accès voyageurs</div>
+          <div class="console-btns">
+            ${accessButton("OPEN", "OUVRIR", "ok")}
+            ${accessButton("RESTRICTED", "RESTREINDRE", "warn")}
+            ${accessButton("CLOSED", "FERMER", "danger")}
+          </div>
+          <div class="console-note">Fermeture : desserte suspendue, traversée sans arrêt.</div>
+        </div>
+        <div class="console-group">
+          <div class="console-label">Portes palières</div>
+          ${emergency
+            ? `<div class="console-btns">${systemButton("psd1", "CLOSED", "V1 FERM.", "warn")}${systemButton("psd2", "CLOSED", "V2 FERM.", "warn")}</div>`
+            : `<div class="console-btns">
+            ${systemButton("psd1", "AUTO", "V1 AUTO")}${systemButton("psd1", "OPEN", "V1 OUV.")}${systemButton("psd1", "CLOSED", "V1 FERM.", "warn")}
+          </div>
+          <div class="console-btns">
+            ${systemButton("psd2", "AUTO", "V2 AUTO")}${systemButton("psd2", "OPEN", "V2 OUV.")}${systemButton("psd2", "CLOSED", "V2 FERM.", "warn")}
+          </div>`}
+          <div class="console-note">Condamnées : arrêt technique 3 s, sans échange voyageurs.${psdFaults.length ? ` · Défaut ${psdFaults.map((e) => `V${e.meta.voie}`).join(", ")} : échange suspendu.` : ""}</div>
+        </div>
+        <div class="console-group">
+          <div class="console-label">Installations</div>
+          <div class="console-btns">${systemButton("escalators", "NORMAL", "ESC. NORM.")}${systemButton("escalators", "STOP", "ESC. ARRÊT", "warn")}</div>
+          <div class="console-btns">${systemButton("lifts", "NORMAL", "ASC. NORM.")}${systemButton("lifts", "STOP", "ASC. ARRÊT", "warn")}</div>
+          <div class="console-btns">${systemButton("lighting", "NORMAL", "LUM. NORM.")}${systemButton("lighting", "ECO", "ÉCO")}${systemButton("lighting", "NIGHT", "NUIT")}</div>
+          <div class="console-btns">${systemButton("hvac", "NORMAL", "CVC NORM.")}${systemButton("hvac", "ECO", "ÉCO")}${systemButton("hvac", "OFF", "ARRÊT", "warn")}</div>
+        </div>
+        <div class="console-group">
+          <div class="console-label">Information voyageurs</div>
+          <div class="console-btns">
+            <button class="btn tiny ghost" data-cmd="station_announcement" data-args='${JSON.stringify({ station: id, text: "Trafic normal sur toute la ligne." })}'>TRAFIC NORMAL</button>
+            <button class="btn tiny ghost" data-cmd="station_announcement" data-args='${JSON.stringify({ station: id, text: "Incident en cours : trafic perturbé, nous vous prions de nous excuser." })}'>INCIDENT</button>
+            <button class="btn tiny ghost" data-cmd="station_announcement" data-args='${JSON.stringify({ station: id, text: "Station momentanément fermée. Reportez-vous aux lignes alternatives." })}'>FERMETURE</button>
+          </div>
+          <div class="console-btns console-pa">
+            <input class="input" data-ui-input="${paKey}" value="${escapeHtml(paValue)}" maxlength="200" placeholder="Annonce sonore et écrans…">
+            <button class="btn tiny" data-cmd="station_announcement" data-args='${JSON.stringify({ station: id })}' data-input="${paKey}:text">DIFFUSER</button>
+          </div>
+          <div class="console-note">${station.pa_message ? `Dernière annonce : ${escapeHtml(station.pa_message)}` : "Aucune annonce récente."}</div>
+        </div>
+        <div class="console-group">
+          <div class="console-label">Sécurité</div>
+          <div class="console-btns">
+            <button class="btn tiny danger" data-cmd="station_emergency" data-confirm="1" data-args='${JSON.stringify({ station: id, kind: "EVACUATION" })}'>ÉVACUATION</button>
+            <button class="btn tiny danger" data-cmd="station_emergency" data-confirm="1" data-args='${JSON.stringify({ station: id, kind: "FIRE" })}'>INCENDIE</button>
+            ${emergency ? `<button class="btn tiny ok" data-cmd="station_clear_emergency" data-args='${JSON.stringify({ station: id })}'>LEVÉE D'ALERTE</button>` : ""}
+          </div>
+          <div class="console-note">${emergency ? "Desserte interrompue tant que l'alerte est active." : "Déclenche la fermeture immédiate et une alarme critique."}</div>
+        </div>
+      </div>
+    </div>`;
+
   return `
+    ${consoleBlock}
     <div class="detail-grid">
       <div>
         <div class="detail-section">
@@ -215,11 +435,7 @@ function stationHtml(store, ui, id) {
             <div class="detail-row"><span class="dl">Équipements en défaut</span><span class="dv ${defects.length ? "tone-danger" : "tone-ok"}">${defects.length} / ${station.equipment.length}</span></div>
             <div class="detail-row"><span class="dl">Rames à proximité</span><span class="dv">${trains.length}</span></div>
           </div>
-          <div class="detail-actions">
-            <button class="btn tiny ok" data-cmd="station_access" data-args='${JSON.stringify({ station: id, state: "OPEN" })}'>ACCÈS OUVERT</button>
-            <button class="btn tiny warn" data-cmd="station_access" data-args='${JSON.stringify({ station: id, state: "RESTRICTED" })}'>ACCÈS RESTREINT</button>
-            <button class="btn tiny danger" data-cmd="station_access" data-args='${JSON.stringify({ station: id, state: "CLOSED" })}'>FERMER LA STATION</button>
-          </div>
+          <div class="reg-note" style="padding:8px 10px">Accès, portes palières, installations, information et sécurité sont télécommandés depuis le pupitre de station.</div>
         </div>
         <div class="detail-section" style="margin-top:10px">
           <h4>Rames à proximité</h4>
@@ -265,7 +481,12 @@ function stationHtml(store, ui, id) {
 
 /* ------------------------------------------------------------ Équipement */
 export function openEquipment(store, ui, id) {
-  const m = createModal({ title: "Équipement", subtitle: "Fiche technique et historique", wide: true });
+  const equipment = store.equipment(id);
+  const m = createModal({
+    title: equipment?.label || "Équipement",
+    subtitle: `${id} — fiche technique et historique`,
+    wide: true,
+  });
   current = { key: `equipment:${id}`, body: m.body, live: true, modal: m.modal };
   const render = (s) => equipmentHtml(s, id);
   m.body.innerHTML = render(store);
@@ -292,7 +513,11 @@ function equipmentHtml(store, id) {
             <div class="detail-row"><span class="dl">Position</span><span class="dv">${station ? fmtNumber(station.km, 2) + " km" : "—"}</span></div>
           </div>
           <div class="detail-actions">
-            ${eq.state !== "OK"
+            ${isSwitch
+              ? (eq.state === "DEFECT"
+                ? `<span class="dim" style="font-size:9.5px">Aiguillage en défaut — traiter l'incident lié ou engager une intervention infrastructure.</span>`
+                : `<button class="btn tiny" data-cmd="switch_control" data-args='${JSON.stringify({ switch: eq.meta.switch, mode: eq.switch_state === "LOCAL" ? "NORMAL" : "LOCAL" })}'>${eq.switch_state === "LOCAL" ? "REPRENDRE LA COMMANDE CENTRALE" : "PASSER EN COMMANDE LOCALE"}</button>`)
+              : eq.state !== "OK"
               ? `<button class="btn tiny warn" data-cmd="equipment_action" data-args='${JSON.stringify({ equipment: eq.id, action: "dispatch" })}'>ENGAGER UNE INTERVENTION</button>
                  <button class="btn tiny ok" data-cmd="equipment_action" data-args='${JSON.stringify({ equipment: eq.id, action: "reset" })}'>RÉARMER</button>`
               : `<span class="dim" style="font-size:9.5px">Équipement disponible — aucun défaut signalé.</span>`}
@@ -314,7 +539,7 @@ function equipmentHtml(store, id) {
         <div class="detail-section" style="margin-top:10px">
           <h4>Informations de supervision</h4>
           <div class="detail-rows">
-            <div class="detail-row"><span class="dl">Surveillance</span><span class="dv">${isSwitch ? "Commande centralisée" : "Supervision permanente"}</span></div>
+            <div class="detail-row"><span class="dl">Surveillance</span><span class="dv">${isSwitch ? (eq.state === "DEFECT" ? "Défaut infrastructure" : eq.switch_state === "LOCAL" ? "Commande locale" : "Commande centralisée") : "Supervision permanente"}</span></div>
             <div class="detail-row"><span class="dl">Dernier défaut</span><span class="dv">${eq.state !== "OK" ? "en cours" : "aucun"}</span></div>
             <div class="detail-row"><span class="dl">Impact exploitation</span><span class="dv">${eq.state !== "OK" ? (eq.type === "psd" ? "arrêts prolongés" : eq.type === "switch" ? "retournements allongés" : "affluence et information") : "aucun"}</span></div>
           </div>
@@ -325,7 +550,7 @@ function equipmentHtml(store, id) {
 
 /* -------------------------------------------------------------- Incident */
 export function openIncident(store, ui, id) {
-  const m = createModal({ title: id, subtitle: "Traitement d'un incident d'exploitation", wide: true });
+  const m = createModal({ title: `Incident ${id}`, subtitle: "Traitement d'un incident d'exploitation", wide: true });
   current = { key: `incident:${id}`, body: m.body, live: true, modal: m.modal };
   const render = (s) => incidentHtml(s, id);
   m.body.innerHTML = render(store);
@@ -383,6 +608,197 @@ function incidentHtml(store, id) {
         </div>
         ${inc.train ? `<div class="detail-section" style="margin-top:10px"><h4>Rame concernée</h4>
           <div class="detail-actions"><button class="btn tiny" data-open="train:${inc.train}">OUVRIR LA FICHE ${escapeHtml(inc.train)}</button></div></div>` : ""}
+      </div>
+    </div>`;
+}
+
+/* -------------------------------------------------------- Télécommandes */
+export function openTelecommand(store, ui) {
+  const m = createModal({
+    title: "Pupitre central de télécommandes",
+    subtitle: "Conduite des rames, systèmes de station et installations de ligne",
+    wide: true,
+  });
+  current = { key: "telecommand", body: m.body, live: true, modal: m.modal };
+  const render = (s, u) => telecommandHtml(s, u);
+  m.body.innerHTML = render(store, ui);
+  setLive(render);
+}
+
+function telecommandHtml(store, ui) {
+  const trains = [...store.trains].sort((a, b) => a.id.localeCompare(b.id));
+  const stations = store.line?.stations ?? [];
+  const switches = store.line?.switches ?? [];
+  const segments = store.line?.segments ?? [];
+  const restricted = segments.filter((s) => s.limit !== s.nominal_limit);
+  const sections = segments.filter((s) => s.single_track || s.closed);
+  const sectionValue = ui.inputs.pccSection ?? String(segments[0]?.idx ?? 0);
+  const sectionRow = (s) => `<div class="restriction-row">
+    <span class="mono">${escapeHtml(s.from)}–${escapeHtml(s.to)}</span>
+    <span class="pill ${s.closed ? "crit" : "warn"}" style="height:15px;font-size:8px">${s.closed ? "FERMÉE" : "VOIE UNIQUE"}</span>
+    <span class="spacer"></span>
+    <button class="btn tiny ok" data-cmd="line_section" data-args='${JSON.stringify({ section: s.idx, mode: "NORMAL" })}'>RÉTABLIR</button>
+  </div>`;
+  const depot = store.line?.depot ?? [];
+  const activeTrains = trains.filter((t) => !["GARAGE", "MAINTENANCE", "WITHDRAWN"].includes(t.state));
+  const stops = trains.filter((t) => t.pcc_stop).length;
+  const closed = stations.filter((s) => s.access === "CLOSED").length;
+  const psdClosed = stations.reduce((n, s) =>
+    n + (s.systems?.psd1 === "CLOSED" ? 1 : 0) + (s.systems?.psd2 === "CLOSED" ? 1 : 0), 0);
+  const target = store.kpi.target_headway ?? store.config.headway ?? 170;
+  const headwayValue = ui.inputs.pccHeadway ?? target;
+  const kmhValue = ui.inputs.pccKmh ?? 40;
+  const segValue = ui.inputs.pccSegment ?? String(segments[0]?.idx ?? 0);
+  const reserve = trains.filter((t) => ["GARAGE", "MAINTENANCE"].includes(t.state));
+
+  const trainRows = activeTrains.map((t) => {
+    const canSkip = t.next_station && !t.next_station.is_terminus;
+    return `<tr>
+      <td class="mono">${escapeHtml(t.id)}</td>
+      <td>${escapeHtml(t.state_label)}</td>
+      <td><span class="pill ${t.drive_mode === "AUTO" || !t.drive_mode ? "muted" : "warn"}" style="height:15px;font-size:8px">${escapeHtml(t.drive_mode || "AUTO")}</span>
+        ${t.service_kind && t.service_kind !== "COMMERCIAL" ? `<span class="pill ${t.service_kind === "TEST" ? "warn" : "muted"}" style="height:15px;font-size:8px" title="${escapeHtml(t.service_kind)}">${t.service_kind === "TEST" ? "ESSAI" : "VIDE"}</span>` : ""}
+        ${t.evacuation ? `<span class="pill crit" style="height:15px;font-size:8px">ÉVAC.</span>` : ""}</td>
+      <td class="mono ${t.delay > 60 ? "tone-danger" : ""}">${fmtDelay(t.delay)}</td>
+      <td>${escapeHtml(t.next_station?.name || "—")}</td>
+      <td class="tc-actions">
+        <button class="btn tiny ghost" data-open="train:${t.id}">FICHE</button>
+        ${t.pcc_stop
+          ? `<button class="btn tiny ok" data-cmd="train_action" data-args='${JSON.stringify({ train: t.id, action: "resume" })}'>REPRISE</button>`
+          : `<button class="btn tiny danger" data-cmd="train_action" data-confirm="1" data-args='${JSON.stringify({ train: t.id, action: "emergency_stop" })}'>ARRÊT</button>`}
+        ${canSkip ? `<button class="btn tiny ghost" data-cmd="train_action" data-args='${JSON.stringify({ train: t.id, action: "skip_next" })}'>NON-ARRÊT</button>` : ""}
+      </td>
+    </tr>`;
+  });
+
+  const psdToggle = (s, voie) => {
+    const eq = (s.equipment || []).find((e) => e.type === "psd" && e.meta?.voie === voie);
+    if (s.security && s.security !== "NORMAL") {
+      return `<span class="pill crit" style="height:15px;font-size:8px" title="PSD verrouillées en mode sécurité">V${voie} FERM.</span>`;
+    }
+    if (eq?.state === "DEFECT") {
+      return `<span class="pill crit" style="height:15px;font-size:8px" title="PSD en défaut">V${voie} DÉF.</span>`;
+    }
+    const closed = s.systems?.[`psd${voie}`] === "CLOSED";
+    return `<button class="btn tiny ${closed ? "warn" : "ghost"}" title="Voie ${voie} : ${closed ? "PSD condamnées" : "PSD automatiques"}"
+      data-cmd="station_system" data-args='${JSON.stringify({ station: s.id, system: `psd${voie}`, state: closed ? "AUTO" : "CLOSED" })}'>V${voie} ${closed ? "✕" : "✓"}</button>`;
+  };
+  const stationRows = stations.map((s) => `<tr>
+    <td>${escapeHtml(s.name)}</td>
+    <td class="mono">${Math.round(s.crowd)} %</td>
+    <td><span class="state-chip ${s.access === "OPEN" ? "OK" : s.access === "RESTRICTED" ? "MAINT" : "OFFLINE"}">${escapeHtml(s.access)}</span></td>
+    <td class="mono">${psdToggle(s, 1)} ${psdToggle(s, 2)}</td>
+    <td>${s.security && s.security !== "NORMAL" ? `<span class="pill crit" style="height:15px;font-size:8px">${escapeHtml(s.security)}</span>` : `<span class="dim">NORMAL</span>`}</td>
+    <td class="tc-actions">
+      <button class="btn tiny ghost" data-open="station:${s.id}">FICHE</button>
+      <button class="btn tiny" data-cmd="station_access" data-args='${JSON.stringify({ station: s.id, state: "OPEN" })}'>OUVRIR</button>
+      <button class="btn tiny warn" data-cmd="station_access" data-args='${JSON.stringify({ station: s.id, state: "RESTRICTED" })}'>RESTREINDRE</button>
+      <button class="btn tiny danger" data-cmd="station_access" data-confirm="1" data-args='${JSON.stringify({ station: s.id, state: "CLOSED" })}'>FERMER</button>
+    </td>
+  </tr>`).join("");
+
+  return `
+    <div class="pcc-stats">
+      <div><span>Rames en ligne</span><strong>${activeTrains.length} / ${trains.length}</strong></div>
+      <div><span>Arrêts PCC actifs</span><strong class="${stops ? "tone-danger" : "tone-ok"}">${stops}</strong></div>
+      <div><span>Stations fermées</span><strong class="${closed ? "tone-warn" : "tone-ok"}">${closed}</strong></div>
+      <div><span>PSD condamnées</span><strong class="${psdClosed ? "tone-warn" : "tone-ok"}">${psdClosed}</strong></div>
+      <div><span>Réserves au dépôt</span><strong>${reserve.length}</strong></div>
+      <div><span>Voie unique</span><strong class="${sections.some((s) => s.single_track) ? "tone-warn" : "tone-ok"}">${sections.filter((s) => s.single_track).length}</strong></div>
+      <div><span>Sections fermées</span><strong class="${sections.some((s) => s.closed) ? "tone-danger" : "tone-ok"}">${sections.filter((s) => s.closed).length}</strong></div>
+      <div><span>Évacuations tunnel</span><strong class="${trains.some((t) => t.evacuation) ? "tone-danger" : "tone-ok"}">${trains.filter((t) => t.evacuation).length}</strong></div>
+    </div>
+
+    <div class="detail-grid">
+      <div>
+        <div class="detail-section">
+          <h4>Régulation de ligne</h4>
+          <div class="detail-rows" style="padding:10px">
+            <div class="detail-row"><span class="dl">Intervalle cible</span>
+              <span class="dv">${target} s · ${store.kpi.trains_required ?? "—"} rames requises</span></div>
+            <div class="reg-inline" style="margin-top:2px">
+              <input class="input" type="number" min="90" max="600" step="5" data-ui-input="pccHeadway" value="${escapeHtml(headwayValue)}">
+              <button class="btn tiny" data-cmd="set_headway" data-input="pccHeadway:seconds">APPLIQUER</button>
+            </div>
+            <div class="detail-row" style="margin-top:6px"><span class="dl">Restrictions actives</span>
+              <span class="dv">${restricted.length ? `${restricted.length} canton(s)` : "aucune"}</span></div>
+            ${restricted.map((s) => `<div class="restriction-row"><span class="mono">${escapeHtml(s.from)}–${escapeHtml(s.to)}</span>
+              <span class="dim">${s.limit} km/h</span><span class="spacer"></span>
+              <button class="btn tiny ghost" data-cmd="clear_restriction" data-args='${JSON.stringify({ segment: s.idx })}'>LEVER</button></div>`).join("")}
+            <div class="reg-inline" style="margin-top:4px">
+              <select class="select" style="flex:1;height:24px;font-size:10px" data-ui-input="pccSegment">
+                ${segments.map((s) => `<option value="${s.idx}" ${String(s.idx) === String(segValue) ? "selected" : ""}>${escapeHtml(s.from)} → ${escapeHtml(s.to)}</option>`).join("")}
+              </select>
+              <input class="input" type="number" min="20" max="80" step="5" value="${escapeHtml(kmhValue)}" data-ui-input="pccKmh" style="width:62px">
+              <button class="btn tiny" data-cmd="set_restriction" data-input="pccSegment:segment" data-input2="pccKmh:kmh">POSER</button>
+            </div>
+            <div class="detail-row" style="margin-top:8px"><span class="dl">Voie unique / fermeture</span>
+              <span class="dv">${sections.length ? `${sections.length} section(s)` : "aucune"}</span></div>
+            ${sections.map(sectionRow).join("")}
+            <div class="reg-inline" style="margin-top:4px">
+              <select class="select" style="flex:1;height:24px;font-size:10px" data-ui-input="pccSection">
+                ${segments.map((s) => `<option value="${s.idx}" ${String(s.idx) === String(sectionValue) ? "selected" : ""}>${escapeHtml(s.from)} → ${escapeHtml(s.to)}</option>`).join("")}
+              </select>
+              <button class="btn tiny warn" data-cmd="line_section" data-input="pccSection:section" data-fixed='{"mode":"SINGLE"}'>VOIE UNIQUE</button>
+              <button class="btn tiny danger" data-cmd="line_section" data-confirm="1" data-input="pccSection:section" data-fixed='{"mode":"CLOSED"}'>FERMER</button>
+              <button class="btn tiny ok" data-cmd="line_section" data-input="pccSection:section" data-fixed='{"mode":"NORMAL"}'>RÉTABLIR</button>
+            </div>
+            <div class="reg-note" style="margin-top:4px">Voie unique : alternance des deux sens, vitesse limitée à 40 km/h. Fermeture : aucune rame ne peut entrer dans la section ; les rames déjà engagées la dégagent.</div>
+          </div>
+        </div>
+        <div class="detail-section" style="margin-top:10px">
+          <h4>Aiguillages — commande centrale / locale</h4>
+          <div class="detail-rows" style="padding:10px">
+            ${switches.map((sw) => `<div class="restriction-row">
+              <span class="mono">${escapeHtml(sw.id)}</span>
+              <span class="dim" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(sw.name)}</span>
+              <span class="state-chip ${sw.defect || sw.state === "DEFECT" ? "DEFECT" : sw.state === "NORMAL" ? "OK" : "MAINT"}">${escapeHtml(sw.state)}</span>
+              ${sw.defect && sw.state !== "DEFECT" ? `<span class="pill crit" style="height:15px;font-size:8px">DÉFAUT</span>` : ""}
+              ${!sw.defect && sw.state === "NORMAL" ? `<button class="btn tiny" data-cmd="switch_control" data-args='${JSON.stringify({ switch: sw.id, mode: "LOCAL" })}'>LOCAL</button>` : ""}
+              ${!sw.defect && sw.state === "LOCAL" ? `<button class="btn tiny ok" data-cmd="switch_control" data-args='${JSON.stringify({ switch: sw.id, mode: "NORMAL" })}'>CENTRAL</button>` : ""}
+            </div>`).join("")}
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="detail-section">
+          <h4>Dépôt — rames de réserve</h4>
+          <div class="detail-rows" style="padding:10px">
+            ${depot.map((slot) => `<div class="restriction-row">
+              <span class="mono">${escapeHtml(slot.id)}</span>
+              <span class="dim" style="flex:1">${escapeHtml(slot.name)}</span>
+              <span class="mono">${escapeHtml(slot.train_id || "LIBRE")}</span>
+              ${slot.train_id ? `<button class="btn tiny" data-cmd="insert_reserve" data-args='${JSON.stringify({ train: slot.train_id })}'>METTRE EN SERVICE</button>` : ""}
+            </div>`).join("")}
+            ${reserve.length ? "" : `<div class="reg-note">Aucune rame de réserve disponible.</div>`}
+          </div>
+        </div>
+        <div class="detail-section" style="margin-top:10px">
+          <h4>Consignes de télécommande</h4>
+          <div class="detail-rows" style="padding:10px">
+            <div class="reg-note">Un arrêt d'urgence immobilise la rame jusqu'à l'autorisation de reprise. Le non-arrêt supprime la desserte de la station suivante. Les PSD condamnées interdisent l'échange voyageurs sans supprimer l'arrêt technique. Toute alerte de sécurité ferme la station et suspend sa desserte.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="detail-section" style="margin-top:12px">
+      <h4>Rames — télécommande directe</h4>
+      <div class="tc-table">
+        <table class="tbl compact">
+          <thead><tr><th>Rame</th><th>État</th><th>Mode</th><th>Retard</th><th>Prochain arrêt</th><th>Télécommandes</th></tr></thead>
+          <tbody>${trainRows.join("") || `<tr><td colspan="6" class="dim">Aucune rame en ligne.</td></tr>`}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="detail-section" style="margin-top:12px">
+      <h4>Stations — télécommande directe</h4>
+      <div class="tc-table">
+        <table class="tbl compact">
+          <thead><tr><th>Station</th><th>Affluence</th><th>Accès</th><th>PSD</th><th>Sécurité</th><th>Télécommandes</th></tr></thead>
+          <tbody>${stationRows}</tbody>
+        </table>
       </div>
     </div>`;
 }
@@ -734,6 +1150,8 @@ export function openHelp() {
         <div class="help-line"><span>Pause / reprise</span><span class="kbd">Espace</span></div>
         <div class="help-line"><span>Vitesse ×1 / ×2 / ×5 / ×10</span><span><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">5</span> <span class="kbd">0</span></span></div>
         <div class="help-line"><span>Suivre la rame sélectionnée</span><span class="kbd">F</span></div>
+        <div class="help-line"><span>Pupitre central de télécommandes</span><span class="kbd">C</span></div>
+        <div class="help-line"><span>Mur de caméras stations / tunnels</span><span class="kbd">V</span></div>
         <div class="help-line"><span>Fermer une fenêtre</span><span class="kbd">Échap</span></div>
       </div>
       <div>
@@ -748,6 +1166,8 @@ export function openHelp() {
           Les incidents sont générés selon leur contexte : une rame immobilisée bloque le canton,
           un aiguillage défaillant allonge les retournements, une restriction de vitesse augmente
           les temps de parcours. Acquitter une alarme ne résout rien : il faut traiter la cause.
+          Le PCC peut aussi programmer un service sur mesure (commercial, vide ou essai), rétrécir
+          une section en voie unique, la fermer, ou déclencher une évacuation tunnel.
         </p>
         <h4 style="margin-top:14px">Sauvegarde</h4>
         <p class="reg-note" style="font-size:10.5px;line-height:1.6">

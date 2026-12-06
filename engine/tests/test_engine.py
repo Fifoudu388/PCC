@@ -29,6 +29,15 @@ def advance(sim: Simulation, seconds: float, dt: float = 0.25) -> None:
         sim.tick(dt)
 
 
+def free_service_pair(sim: Simulation, span: int = 5):
+    """Choisit un quai libre et une station d'arrivée dans le même sens."""
+    occupied = {t.prev_station for t in sim.trains.values() if t.state == "DWELL"}
+    for st in sim.net.stations[1:-span]:
+        if st.id not in occupied and st.idx + span <= sim.net.last_idx:
+            return st, sim.net.stations[st.idx + span]
+    return sim.net.stations[0], sim.net.stations[span]
+
+
 class NetworkTests(unittest.TestCase):
     def test_topology(self):
         sim = make_sim()
@@ -65,6 +74,14 @@ class NetworkTests(unittest.TestCase):
         required = sim.trains_required()
         self.assertGreater(required, 0)
         self.assertGreater(sim.nominal_cycle_time(), 3000)
+
+    def test_camera_coverage(self):
+        sim = make_sim()
+        cameras = sim.net.to_dict()["cameras"]
+        self.assertEqual(len(cameras), sim.net.station_count * 2 + len(sim.net.segments) + 1)
+        self.assertEqual(len({c["id"] for c in cameras}), len(cameras))
+        self.assertEqual(sum(1 for c in cameras if c["kind"] == "tunnel"), len(sim.net.segments))
+        self.assertTrue(any(c["kind"] == "depot" for c in cameras))
 
 
 class TrafficTests(unittest.TestCase):
@@ -212,6 +229,370 @@ class CommandTests(unittest.TestCase):
         self.assertGreaterEqual(result["count"], 1)
         # Acquitter ne résout pas la cause.
         self.assertGreater(sim.alarms.active_count(), 0)
+
+
+class TelecommandTests(unittest.TestCase):
+    def test_emergency_stop_and_resume(self):
+        sim = make_sim()
+        leader = sorted(
+            (t for t in sim.trains.values()
+             if t.in_service and t.dir == 1 and t.state == "RUNNING"),
+            key=lambda t: -t.phys)[0]
+        result = sim.command("train_action", {"train": leader.id, "action": "emergency_stop"})
+        self.assertTrue(result["ok"])
+        self.assertTrue(leader.pcc_stop)
+        advance(sim, 45)
+        self.assertEqual(leader.state, "STOPPED")
+        self.assertEqual(leader.speed, 0)
+        self.assertGreater(sim.alarms.active_count(), 0)
+        self.assertTrue(sim.command("train_action", {"train": leader.id, "action": "resume"})["ok"])
+        self.assertFalse(leader.pcc_stop)
+        advance(sim, 30)
+        self.assertGreater(leader.speed, 0)
+
+    def test_reset_refused_during_pcc_stop(self):
+        sim = make_sim()
+        train = next(t for t in sim.trains.values() if t.in_service)
+        self.assertTrue(sim.command("train_action", {"train": train.id,
+                                                     "action": "emergency_stop"})["ok"])
+        result = sim.command("train_action", {"train": train.id, "action": "reset_train"})
+        self.assertFalse(result["ok"])
+        self.assertTrue(train.pcc_stop)
+        self.assertTrue(sim.command("train_action", {"train": train.id, "action": "resume"})["ok"])
+        self.assertTrue(sim.command("train_action", {"train": train.id, "action": "reset_train"})["ok"])
+
+    def test_skip_refused_too_close_to_station(self):
+        sim = make_sim()
+        train = next(t for t in sim.trains.values()
+                     if t.state == "RUNNING" and t.next_idx is not None
+                     and not sim.net.stations[t.next_idx].is_terminus)
+        target = sim.net.stations[train.next_idx]
+        train.phys = target.km - 0.03 * train.sign
+        result = sim.command("train_action", {"train": train.id, "action": "skip_next"})
+        self.assertFalse(result["ok"])
+        self.assertIsNone(train.skip_station)
+
+    def test_drive_mode_changes_conduct(self):
+        sim = make_sim()
+        train = next(t for t in sim.trains.values() if t.in_service)
+        result = sim.command("train_action", {"train": train.id, "action": "drive_mode",
+                                                "mode": "DEGRADED"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(train.drive_mode, "DEGRADED")
+        self.assertFalse(sim.command("train_action", {"train": train.id, "action": "drive_mode",
+                                                      "mode": "TURBO"})["ok"])
+
+    def test_close_doors_shortens_dwell(self):
+        sim = make_sim()
+        train = next(t for t in sim.trains.values() if t.state == "DWELL")
+        train.dwell_left = 25
+        self.assertTrue(sim.command("train_action", {"train": train.id, "action": "close_doors"})["ok"])
+        self.assertEqual(train.doors, "CLOSED")
+        self.assertLessEqual(train.dwell_left, 1.5)
+        self.assertTrue(sim.command("train_action", {"train": train.id, "action": "open_doors"})["ok"])
+        self.assertEqual(train.doors, "OPEN")
+
+    def test_skip_next_advances_target(self):
+        sim = make_sim()
+        train = next(t for t in sim.trains.values()
+                     if t.state == "RUNNING" and t.next_idx is not None
+                     and not sim.net.stations[t.next_idx].is_terminus)
+        target = sim.net.stations[train.next_idx]
+        train.phys = target.km - 0.30 * train.sign
+        train.speed = 10
+        result = sim.command("train_action", {"train": train.id, "action": "skip_next"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(train.skip_station, target.id)
+        sim._move_trains(0.25)
+        self.assertNotEqual(train.next_idx, target.idx)
+        self.assertIsNone(train.skip_station)
+
+    def test_psd_closed_stops_boarding(self):
+        sim = make_sim()
+        station = sim.net.stations[5]
+        result = sim.command("station_system", {"station": station.id, "system": "psd1",
+                                                "state": "CLOSED"})
+        self.assertTrue(result["ok"])
+        self.assertFalse(sim.boarding_allowed(station, 1))
+        self.assertTrue(sim.boarding_allowed(station, 2))
+        self.assertFalse(sim.command("station_system", {"station": station.id, "system": "psd1",
+                                                       "state": "BROKEN"})["ok"])
+        psd = next(e for e in station.equipment if e.type == "psd" and e.meta.get("voie") == 1)
+        self.assertEqual(psd.state, "OFFLINE")
+        self.assertTrue(sim.command("station_system", {"station": station.id, "system": "psd1",
+                                                       "state": "AUTO"})["ok"])
+        self.assertEqual(psd.state, "OK")
+        self.assertTrue(sim.command("station_system", {"station": station.id, "system": "psd1",
+                                                       "state": "CLOSED"})["ok"])
+        train = next(t for t in sim.trains.values() if t.in_service)
+        train.state = "DWELL"
+        train.dir = 1
+        train.prev_station = station.id
+        self.assertFalse(sim.command("train_action", {"train": train.id, "action": "open_doors"})["ok"])
+
+    def test_equipment_reset_restores_station_system(self):
+        sim = make_sim()
+        station = sim.net.stations[4]
+        psd = next(e for e in station.equipment if e.type == "psd" and e.meta.get("voie") == 1)
+        sim.command("station_system", {"station": station.id, "system": "psd1", "state": "CLOSED"})
+        self.assertEqual(psd.state, "OFFLINE")
+        self.assertTrue(sim.command("equipment_action", {"equipment": psd.id, "action": "reset"})["ok"])
+        self.assertEqual(psd.state, "OK")
+        self.assertEqual(station.systems["psd1"], "AUTO")
+
+    def test_switch_defect_requires_repair(self):
+        sim = make_sim()
+        switch = sim.net.switches[0]
+        inc = sim.incidents.create("switch_failure", switch=switch, seeded=True)
+        self.assertTrue(switch.defect)
+        self.assertFalse(sim.command("switch_control", {"switch": switch.id, "mode": "LOCAL"})["ok"])
+        self.assertFalse(sim.command("switch_control", {"switch": switch.id, "mode": "NORMAL"})["ok"])
+        self.assertTrue(sim.command("incident_action", {"incident": inc.id,
+                                                       "action": "local_mode"})["ok"])
+        self.assertEqual(switch.state, "LOCAL")
+        self.assertFalse(sim.command("switch_control", {"switch": switch.id, "mode": "NORMAL"})["ok"])
+        self.assertTrue(sim.command("incident_action", {"incident": inc.id,
+                                                       "action": "dispatch_repair"})["ok"])
+        advance(sim, 130)
+        self.assertFalse(switch.defect)
+        self.assertEqual(switch.state, "NORMAL")
+        self.assertTrue(sim.command("switch_control", {"switch": switch.id, "mode": "LOCAL"})["ok"])
+
+    def test_psd_fault_blocks_boarding(self):
+        sim = make_sim()
+        station = sim.net.stations[6]
+        psd = next(e for e in station.equipment if e.type == "psd" and e.meta.get("voie") == 1)
+        sim.incidents.create("psd_fault", equipment=psd, seeded=True)
+        self.assertEqual(psd.state, "DEFECT")
+        self.assertTrue(sim.psd_closed(station, 1))
+        self.assertFalse(sim.boarding_allowed(station, 1))
+        self.assertTrue(sim.boarding_allowed(station, 2))
+        psd.state = "OK"
+        self.assertTrue(sim.boarding_allowed(station, 1))
+
+    def test_psd_intervention_during_security_keeps_lock(self):
+        sim = make_sim()
+        station = sim.net.stations[7]
+        psd = next(e for e in station.equipment if e.type == "psd" and e.meta.get("voie") == 1)
+        sim.command("station_emergency", {"station": station.id, "kind": "EVACUATION"})
+        self.assertTrue(sim.command("equipment_action", {"equipment": psd.id,
+                                                        "action": "dispatch"})["ok"])
+        advance(sim, 95)
+        self.assertEqual(station.systems["psd1"], "CLOSED")
+        self.assertEqual(psd.state, "OFFLINE")
+
+    def test_equipment_intervention_completes(self):
+        sim = make_sim()
+        station = sim.net.stations[3]
+        eq = next(e for e in station.equipment if e.type == "escalator")
+        eq.state = "DEFECT"
+        self.assertTrue(sim.command("equipment_action", {"equipment": eq.id,
+                                                        "action": "dispatch"})["ok"])
+        advance(sim, 95)
+        self.assertEqual(eq.state, "OK")
+
+    def test_station_emergency_and_clear(self):
+        sim = make_sim()
+        station = sim.net.stations[8]
+        station.access_state = "RESTRICTED"
+        result = sim.command("station_emergency", {"station": station.id, "kind": "FIRE"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(station.security, "FIRE")
+        self.assertEqual(station.access_state, "CLOSED")
+        self.assertEqual(station.systems["psd1"], "CLOSED")
+        self.assertEqual(station.systems["psd2"], "CLOSED")
+        self.assertFalse(sim.station_is_served(station))
+        self.assertGreater(sim.alarms.active_count(), 0)
+        self.assertFalse(sim.command("station_access", {"station": station.id, "state": "OPEN"})["ok"])
+        self.assertFalse(sim.command("station_system", {"station": station.id, "system": "psd1",
+                                                      "state": "OPEN"})["ok"])
+        self.assertFalse(sim.command("station_system", {"station": station.id, "system": "psd1",
+                                                      "state": "AUTO"})["ok"])
+        psd = next(e for e in station.equipment if e.type == "psd" and e.meta.get("voie") == 1)
+        self.assertFalse(sim.command("equipment_action", {"equipment": psd.id,
+                                                          "action": "reset"})["ok"])
+        self.assertTrue(sim.command("station_clear_emergency", {"station": station.id})["ok"])
+        self.assertEqual(station.security, "NORMAL")
+        self.assertEqual(station.access_state, "RESTRICTED")
+        # Les PSD restent condamnées après l'alerte : réouverture explicite par le PCC.
+        self.assertEqual(station.systems["psd1"], "CLOSED")
+        self.assertTrue(sim.command("station_system", {"station": station.id, "system": "psd1",
+                                                      "state": "AUTO"})["ok"])
+        self.assertEqual(station.systems["psd1"], "AUTO")
+        self.assertEqual(sim.alarms.resolve_key(f"security:{station.id}"), 0)
+
+    def test_station_announcement(self):
+        sim = make_sim()
+        station = sim.net.stations[3]
+        result = sim.command("station_announcement", {"station": station.id, "text": "Trafic normal"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(station.pa_message, "Trafic normal")
+        self.assertEqual(station.systems["info"], "MESSAGE")
+        self.assertTrue(any("Trafic normal" in msg.text for msg in sim.comms.messages))
+        self.assertFalse(sim.command("station_announcement", {"station": station.id, "text": "   "})["ok"])
+
+    def test_switch_local_mode(self):
+        sim = make_sim()
+        switch = sim.net.switches[4]
+        self.assertTrue(sim.command("switch_control", {"switch": switch.id, "mode": "LOCAL"})["ok"])
+        self.assertEqual(switch.state, "LOCAL")
+        self.assertGreater(switch.penalty, 0)
+        self.assertTrue(sim.command("switch_control", {"switch": switch.id, "mode": "NORMAL"})["ok"])
+        self.assertEqual(switch.penalty, 0)
+
+    def test_commands_survive_export(self):
+        sim = make_sim()
+        train = next(t for t in sim.trains.values() if t.in_service)
+        station = sim.net.stations[2]
+        sim.command("train_action", {"train": train.id, "action": "drive_mode", "mode": "MANUAL"})
+        sim.command("station_system", {"station": station.id, "system": "hvac", "state": "ECO"})
+        reserve = next(t for t in sim.trains.values() if t.state in ("GARAGE", "MAINTENANCE"))
+        start, end = sim.net.stations[3], sim.net.stations[8]
+        sim.command("train_service", {"train": reserve.id, "kind": "TEST",
+                                      "start": start.id, "end": end.id})
+        sim.command("line_section", {"section": 4, "mode": "SINGLE"})
+        restored = Simulation.import_state(sim.export_state(), tempfile.mkdtemp(prefix="pcc-tele-"))
+        self.assertEqual(restored.trains[train.id].drive_mode, "MANUAL")
+        self.assertEqual(restored.net.station(station.id).systems["hvac"], "ECO")
+        self.assertEqual(restored.trains[reserve.id].service_kind, "TEST")
+        self.assertEqual(restored.trains[reserve.id].service_to, end.id)
+        self.assertTrue(restored.net.segments[4].single_track)
+
+
+class OperationsControlTests(unittest.TestCase):
+    def test_custom_empty_service_runs_to_target(self):
+        sim = make_sim()
+        reserve = next(t for t in sim.trains.values() if t.state in ("GARAGE", "MAINTENANCE"))
+        start, end = free_service_pair(sim, span=5)
+        result = sim.command("train_service", {"train": reserve.id, "kind": "EMPTY",
+                                               "start": start.id, "end": end.id})
+        self.assertTrue(result["ok"])
+        self.assertTrue(reserve.in_service)
+        self.assertEqual(reserve.service_kind, "EMPTY")
+        self.assertEqual(reserve.service_to, end.id)
+        self.assertEqual(reserve.dir, 1)
+        self.assertEqual(reserve.plan[-1]["station"], end.id)
+        self.assertEqual(reserve.passengers, 0)
+        reserve._arrive_station(sim, sim.sim_seconds, end, [])
+        self.assertTrue(reserve.service_complete)
+        self.assertIsNone(reserve.next_idx)
+        self.assertEqual(reserve.state, "DWELL")
+        advance(sim, 60)
+        self.assertEqual(reserve.state, "DWELL")
+        self.assertEqual(sim.kpis()["empty_trains"], 1)
+
+    def test_test_train_speed_and_normal_service(self):
+        sim = make_sim()
+        reserve = next(t for t in sim.trains.values() if t.state in ("GARAGE", "MAINTENANCE"))
+        start, end = free_service_pair(sim, span=5)
+        self.assertTrue(sim.command("train_service", {
+            "train": reserve.id, "kind": "TEST", "start": start.id, "end": end.id})["ok"])
+        self.assertEqual(reserve.speed_override, 60)
+        self.assertTrue(reserve.mission.startswith("TEST"))
+        self.assertEqual(sim.kpis()["test_trains"], 1)
+        reserve._arrive_station(sim, sim.sim_seconds, end, [])
+        self.assertTrue(reserve.service_complete)
+        self.assertTrue(sim.command("train_action", {"train": reserve.id,
+                                                     "action": "normal_service"})["ok"])
+        self.assertFalse(reserve.service_complete)
+        self.assertEqual(reserve.service_kind, "COMMERCIAL")
+        self.assertIsNone(reserve.service_to)
+        self.assertEqual(reserve.plan[-1]["station"], sim.net.terminus_for(reserve.dir).id)
+
+    def test_line_single_track_and_closure(self):
+        sim = make_sim(incident_rate=0)
+        seg = sim.net.segments[5]
+        self.assertTrue(sim.command("line_section", {"section": seg.idx, "mode": "SINGLE"})["ok"])
+        self.assertTrue(seg.single_track)
+        self.assertFalse(seg.closed)
+        self.assertLessEqual(seg.effective_limit, 40)
+        advance(sim, 6)
+        self.assertTrue(any(a.code == "ALM-IF-063" and a.state == "ACTIVE"
+                            for a in sim.alarms.alarms))
+        self.assertTrue(sim.command("line_section", {"section": seg.idx, "mode": "CLOSED"})["ok"])
+        self.assertTrue(seg.closed)
+        self.assertFalse(seg.single_track)
+        advance(sim, 6)
+        self.assertTrue(any(a.code == "ALM-IF-062" and a.state == "ACTIVE"
+                            for a in sim.alarms.alarms))
+        self.assertTrue(sim.command("line_section", {"section": seg.idx, "mode": "NORMAL"})["ok"])
+        self.assertFalse(seg.closed or seg.single_track)
+
+    def test_single_track_holds_opposing_train(self):
+        sim = make_sim(incident_rate=0)
+        seg = sim.net.segments[10]
+        a, b = sim.trains["M001"], sim.trains["M002"]
+        for train in (a, b):
+            train.state = "RUNNING"
+            train.speed = 12
+            train.blocked = False
+            train.pcc_stop = False
+            train.dwell_left = 0
+            train.service_complete = False
+            train.hold_until = 0
+        a.dir = 1
+        a.prev_station = seg.from_id
+        a.next_idx = sim.net.by_id[seg.to_id].idx
+        a.phys = seg.km0 - 0.15
+        b.dir = 2
+        b.prev_station = seg.to_id
+        b.next_idx = sim.net.by_id[seg.from_id].idx
+        b.phys = seg.km1 + 0.15
+        seg.single_track = True
+        a_entered = False
+        for _ in range(240):
+            sim._move_trains(0.25)
+            a_inside = seg.km0 < a.phys < seg.km1
+            b_inside = seg.km0 < b.phys < seg.km1
+            self.assertFalse(a_inside and b_inside, "deux rames en voie unique")
+            a_entered = a_entered or a_inside
+        self.assertTrue(a_entered)
+        self.assertEqual(seg.single_dir, 1)
+
+    def test_single_track_refused_with_opposing_occupants(self):
+        sim = make_sim(incident_rate=0)
+        seg = sim.net.segments[10]
+        a, b = sim.trains["M001"], sim.trains["M002"]
+        a.dir, b.dir = 1, 2
+        a.phys = seg.km0 + 0.2
+        b.phys = seg.km1 - 0.2
+        result = sim.command("line_section", {"section": seg.idx, "mode": "SINGLE"})
+        self.assertFalse(result["ok"])
+        self.assertFalse(seg.single_track)
+
+    def test_tunnel_evacuation_blocks_section(self):
+        sim = make_sim(incident_rate=0)
+        seg = sim.net.segments[8]
+        train = next(t for t in sim.trains.values()
+                     if t.in_service and t.state == "RUNNING" and t.dir == 1)
+        train.phys = (seg.km0 + seg.km1) / 2
+        train.prev_station = seg.from_id
+        train.next_idx = seg.to_id and sim.net.by_id[seg.to_id].idx
+        train.speed = 10
+        result = sim.command("train_action", {"train": train.id, "action": "tunnel_evacuation"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(train.evacuation, "TUNNEL")
+        self.assertEqual(train.state, "IMMOBILIZED")
+        self.assertEqual(train.passengers, 0)
+        self.assertTrue(train.pcc_stop)
+        self.assertFalse(sim.command("train_action", {"train": train.id, "action": "resume"})["ok"])
+        self.assertFalse(sim.command("train_action", {"train": train.id,
+                                                      "action": "send_depot"})["ok"])
+        advance(sim, 5)
+        self.assertTrue(any(a.code == "ALM-TR-040" and a.state == "ACTIVE"
+                            for a in sim.alarms.alarms))
+        self.assertTrue(sim.command("train_action", {"train": train.id,
+                                                     "action": "end_tunnel_evacuation"})["ok"])
+        self.assertIsNone(train.evacuation)
+        self.assertFalse(train.pcc_stop)
+        advance(sim, 30)
+        self.assertIn(train.state, ("RUNNING", "STOPPED", "DWELL"))
+
+    def test_tunnel_evacuation_refused_at_platform(self):
+        sim = make_sim()
+        train = next(t for t in sim.trains.values() if t.state == "DWELL")
+        self.assertFalse(sim.command("train_action", {"train": train.id,
+                                                      "action": "tunnel_evacuation"})["ok"])
 
 
 class IncidentTests(unittest.TestCase):

@@ -3,7 +3,7 @@
 ## Résultat attendu
 
 ```
-dist/PCC-Ligne-H-Setup-1.0.2.exe     installateur NSIS (raccourci bureau, menu Démarrer)
+dist/PCC-Ligne-H-Setup-1.1.0.exe     installateur NSIS (raccourci bureau, menu Démarrer)
 dist/win-unpacked/                    version non installée (test rapide)
 dist-engine/pcc-engine.exe            moteur autonome embarqué
 ```
@@ -31,8 +31,8 @@ Windows, sans machine Windows locale :
 Le workflow se déclenche aussi à chaque push sur `main` et sur un tag `v*` :
 
 ```bash
-git tag v1.0.2
-git push origin v1.0.2
+git tag v1.1.0
+git push origin v1.1.0
 ```
 
 Étapes exécutées :

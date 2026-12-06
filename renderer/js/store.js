@@ -62,13 +62,27 @@ export class Store {
     for (const station of this.line?.stations ?? []) {
       for (const eq of station.equipment) if (eq.id === id) return eq;
     }
-    return null;
+    return this.switchEquipment(id);
+  }
+
+  switchEquipment(id) {
+    const sw = (this.line?.switches ?? []).find((s) => `EQ-${s.id}` === id);
+    if (!sw) return null;
+    const defect = Boolean(sw.defect) || sw.state === "DEFECT";
+    const state = defect ? "DEFECT" : sw.state === "LOCAL" ? "MAINT" : "OK";
+    return {
+      id, type: "switch", label: sw.name, station_id: null, state,
+      meta: { switch: sw.id }, switch_state: sw.state, defect,
+    };
   }
 
   equipmentList() {
     const rows = [];
     for (const station of this.line?.stations ?? []) {
       for (const eq of station.equipment) rows.push({ ...eq, station: station.name, stationId: station.id });
+    }
+    for (const sw of this.line?.switches ?? []) {
+      rows.push({ ...this.switchEquipment(`EQ-${sw.id}`), station: "—", stationId: null });
     }
     return rows;
   }

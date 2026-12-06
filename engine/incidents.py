@@ -573,6 +573,7 @@ class IncidentManager:
 
     def _apply_switch_failure(self, inc, switch=None, **_) -> None:
         switch.state = "DEFECT"
+        switch.defect = True
         switch.penalty = 80
         inc.title = f"Défaut d'aiguillage : {switch.name}"
         inc.description = ("L'aiguillage ne répond plus en commande centralisée. "
@@ -753,6 +754,7 @@ class IncidentManager:
         sw = next((s for s in self.sim.net.switches if s.id == inc.switch_id), None)
         if not sw:
             return {"ok": False, "error": "Aiguillage introuvable"}
+        sw.defect = True
         sw.state = "LOCAL"
         sw.penalty = 35
         self.sim.log("warn", "infrastructure", f"{sw.name} — commande locale établie")
@@ -829,6 +831,7 @@ class IncidentManager:
             if sw:
                 sw.state = "NORMAL"
                 sw.penalty = 0.0
+                sw.defect = False
         if inc.type in ("power_anomaly", "signal_anomaly") and inc.segment_id:
             seg = next((s for s in self.sim.net.segments if s.id == inc.segment_id), None)
             if seg:

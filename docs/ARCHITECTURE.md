@@ -50,7 +50,9 @@ kilométrique, un temps d'arrêt, un type (terminus, correspondance, événement
 d'affluence et une liste d'équipements.
 
 - **Segments** : un par interstation, avec limite de vitesse, temps de parcours théorique et
-  restriction éventuelle.
+  restriction éventuelle. `single_track` réserve la section à un seul sens (limite 40 km/h,
+  alternance par `single_dir`) ; `closed` interdit toute nouvelle entrée. Chaque segment
+  expose aussi une caméra de tunnel dans le snapshot.
 - **Cantons** : blocs par direction, avec occupation et signal (GREEN/YELLOW/RED).
 - **Aiguillages** : A01–A06, état NORMAL/DEFECT, pénalité de retournement.
 - **Dépôt** : cinq voies (G01–G04, MA1) avec rame affectée.
@@ -67,6 +69,8 @@ progression est `+1` pour `dir == 1`, `-1` pour `dir == 2`. Le retournement se f
 - état (`DWELL`, `RUNNING`, `TURNBACK`, `STOPPED`, `IMMOBILIZED`, `GARAGE`, `MAINTENANCE`,
   `WITHDRAWN`) et état technique (traction, portes, liaison, freinage, CVC) ;
 - mission, destination, plan d'arrêts (arrivée/départ théoriques), retard, départ réel ;
+- service (`COMMERCIAL`, `EMPTY`, `TEST`), parcours sur mesure `service_from` → `service_to`,
+  fin de service à quai (`service_complete`) et évacuation tunnel (`evacuation`) ;
 - cinématique : accélération/freinage limités, vitesse commerciale, adhérence, facteur de
   vitesse lié à l'état technique, ordre de marche PCC (`speed_override`) ;
 - arrêt à quai : temps de base + affluence + pénalité d'équipement + porte isolée ;
@@ -108,6 +112,38 @@ leur départ réel.
   parcours et peut décaler les missions suivantes.
 - **Accès station** : `CLOSED` supprime la desserte et l'affluence ; `RESTRICTED` réduit
   l'affluence et allonge les arrêts.
+
+### Télécommandes
+
+Les télécommandes passent par les mêmes commandes WebSocket que la régulation et sont
+journalisées avec leurs effets réels sur le moteur :
+
+- `train_action` : `emergency_stop` / `resume` (arrêt PCC maintenu jusqu'à autorisation ;
+  `reset_train` est refusé tant que l'arrêt est actif), `drive_mode` (AUTO, MANUAL, DEGRADED),
+  `close_doors` / `open_doors`, `hold` / `release`, `skip_next` / `clear_skip` (refusé à
+  moins de 60 m de la station), `slow_order` / `clear_slow_order`, `announce`, `reset_train`,
+  `send_depot`, `tunnel_evacuation` / `end_tunnel_evacuation`, ainsi que les actions de
+  maintenance (redémarrage, isolation de porte, réinitialisation de liaison).
+- `train_service` programme un service commercial, vide ou d'essai d'une station à une autre ;
+  `line_section` bascule une section en `NORMAL`, `SINGLE` ou `CLOSED`. L'évacuation tunnel
+  immobilise la rame, vide ses voyageurs et bloque la section jusqu'à la fin explicite.
+- `station_access`, `station_system` (PSD, escaliers, ascenseurs, éclairage, CVC, information),
+  `station_announcement`, `station_emergency` / `station_clear_emergency` : l'accès fermé
+  supprime la desserte, les PSD condamnées bloquent l'échange voyageurs, une alerte de
+  sécurité ferme la station et condamne les PSD. La levée d'alerte rouvre la station mais
+  laisse les PSD fermées : leur remise en AUTO est une commande distincte.
+- `switch_control` (centrale / locale), `set_restriction` / `clear_restriction`,
+  `set_headway`, `insert_reserve` : les aiguillages locaux allongent les retournements et
+  les restrictions augmentent réellement les temps de parcours. Un aiguillage marqué
+  `defect` refuse tout basculement central tant que l'incident n'est pas résolu ; le mode
+  local d'exploitation reste piloté par l'action de l'incident.
+- Une PSD en état `DEFECT` suspend l'échange voyageurs de sa voie exactement comme une PSD
+  condamnée ; une intervention maintenance terminée remet le système en AUTO.
+- La levée d'alerte restaure l'état d'accès antérieur (OPEN, RESTRICTED ou CLOSED), elle
+  ne rouvre pas systématiquement la station.
+
+Le non-arrêt est appliqué dans `_move_trains` : à l'approche de la station ciblée, l'étape
+est retirée du plan, la rame traverse sans arrêt et l'événement est journalisé.
 
 ## Incidents et alarmes
 
@@ -168,7 +204,10 @@ les incidents, les statistiques, les insertions/retraits planifiés et le journa
   affluence, défauts) ; zoom/pan et sélection.
 - `panels.js` rend le bandeau, les rails, le dock et la bande de sélection ; les listes
   conservent leur position de défilement.
-- `dialogs.js` rend les fiches, le tableau de bord, les sauvegardes, les bilans et l'aide.
+- `dialogs.js` rend les fiches (avec leurs pupitres de télécommande), le pupitre central,
+  le tableau de bord, les sauvegardes, les bilans et l'aide.
+- `cameras.js` construit le mur de caméras à partir du snapshot ; `cameras.css` gère les
+  flux, le détail et le responsive. Aucune image externe n'est chargée.
 - `app.js` orchestre le rendu (environ 4 Hz pour les panneaux, 1 Hz pour le dock), les
   commandes, les toasts, les événements et les raccourcis.
 - `charts.js` dessine les courbes sur canvas, sans dépendance.

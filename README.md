@@ -30,6 +30,15 @@ acquittement des alarmes, communications et bilan de journée.
 - **Interface industrielle** optimisée 1920 × 1080 : synoptique SVG interactif (zoom, déplacement,
   calques, suivi d'une rame), fiches rame/station/équipement/incident, tableau de bord, journal
   et communications.
+- **Mur de caméras** : 66 flux de supervision simulés (quais, tunnels, dépôt), filtres,
+  pagination, vue détaillée et plein écran ; les rames, voyageurs et perturbations y sont
+  représentés en direct.
+- **Pupitres de télécommande** : conduite de chaque rame (mode, arrêt d'urgence, portes,
+  retardement, non-arrêt, vitesse, annonce, retrait), commande des systèmes de station
+  (accès, portes palières, escaliers, ascenseurs, éclairage, CVC, information, sécurité) et
+  pupitre central (intervalle, restrictions, aiguillages, dépôt, tables de commande), service
+  sur mesure des rames (commercial, sans voyageurs, essai) et exploitation de la ligne
+  (voie unique, fermeture de section, évacuation tunnel).
 
 ## Démarrage rapide (mode développement, navigateur)
 
@@ -52,7 +61,7 @@ autonome** (PyInstaller). L'utilisateur final n'a ni Python ni Node.js à instal
 ```bash
 npm install          # Electron + electron-builder (à faire une fois)
 npm run engine:build # produit dist-engine/pcc-engine(.exe)
-npm run dist:win     # produit dist/PCC-Ligne-H-Setup-1.0.2.exe
+npm run dist:win     # produit dist/PCC-Ligne-H-Setup-1.1.0.exe
 ```
 
 La compilation Windows (installateur NSIS, raccourci bureau) peut être lancée localement sur
@@ -62,7 +71,7 @@ produit l'installateur sur un runner Windows.
 
 1. Onglet **Actions** → **Windows — moteur et installateur** → **Run workflow** ;
 2. ou pousser sur `main` ;
-3. ou pousser un tag `v1.0.2` ;
+3. ou pousser un tag `v1.1.0` ;
 4. télécharger l'artefact `pcc-ligne-h-windows` (installateur, moteur, rapports de test).
 
 La procédure locale complète, les prérequis et les variables sont dans
@@ -84,13 +93,14 @@ La procédure locale complète, les prérequis et les variables sont dans
 
 ```bash
 npm run check                                   # syntaxe de tous les modules JS
-python -m unittest discover -s engine/tests -t . -v   # 27 tests
+python -m unittest discover -s engine/tests -t . -v   # 51 tests
 python tools/smoke_engine.py dist-engine        # après npm run engine:build
 npm run smoke:electron                          # moteur + preload + WebSocket + interface
 ```
 
-Les tests couvrent la topologie, la circulation, les commandes de régulation, les effets
-d'incidents, l'export/import de sauvegarde, SQLite et le transport WebSocket. Les tests de
+Les tests couvrent la topologie, la circulation, les commandes de régulation, les
+télécommandes rame/station, les effets d'incidents, l'export/import de sauvegarde, SQLite et
+le transport WebSocket. Les tests de
 fumée vérifient le binaire PyInstaller et l'application Electron empaquetée (moteur,
 preload, WebSocket, snapshot et commande). `npm run smoke:electron` nécessite une session
 graphique ; le workflow Windows l'exécute sur le paquet réel.

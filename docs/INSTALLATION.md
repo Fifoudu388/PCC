@@ -2,7 +2,7 @@
 
 ## Application Windows (utilisateur final)
 
-1. Récupérer `PCC-Ligne-H-Setup-1.0.2.exe` (produit par `npm run dist:win`, voir
+1. Récupérer `PCC-Ligne-H-Setup-1.1.0.exe` (produit par `npm run dist:win`, voir
    [COMPILATION.md](COMPILATION.md)).
 2. Double-cliquer sur l'installateur, choisir le dossier si nécessaire, terminer.
 3. Lancer **PCC Ligne H** depuis le raccourci créé sur le bureau ou le menu Démarrer.

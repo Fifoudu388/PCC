@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="css/layout.css">
   <link rel="stylesheet" href="css/components.css">
   <link rel="stylesheet" href="css/synoptic.css">
+  <link rel="stylesheet" href="css/cameras.css">
 </head>
 <body>
 <div id="app">
@@ -47,6 +48,7 @@
         <button class="speed-btn" data-speed="10" title="Accélération ×10">×10</button>
       </div>
       <div class="menu-group">
+        <button class="btn ghost" id="btn-cameras" title="Mur de caméras stations et tunnels (V)">CAMÉRAS</button>
         <button class="btn ghost" id="btn-dashboard" title="Tableau de bord">TABLEAU DE BORD</button>
         <button class="btn ghost" id="btn-saves" title="Sauvegardes">SAUVEGARDES</button>
         <button class="btn ghost" id="btn-session" title="Nouvelle session">SESSION</button>
@@ -98,6 +100,7 @@
         </div>
         <div class="tool-group">
           <button class="tool-btn toggle" id="follow-train" title="Suivre la rame sélectionnée">SUIVI</button>
+          <button class="tool-btn wide" id="btn-telecommand" title="Pupitre central de télécommandes (C)">TÉLÉCOMMANDES</button>
         </div>
         <div class="spacer"></div>
         <div class="line-caption" id="line-caption">LIGNE H — HORIZON</div>
@@ -114,7 +117,7 @@
           <span><i class="lg sig-y"></i>jaune</span>
           <span><i class="lg sig-r"></i>rouge</span>
         </div>
-        <div class="synoptic-hint">Molette : zoom · Glisser : déplacer · Clic : fiche</div>
+        <div class="synoptic-hint">Molette : zoom · Glisser : déplacer · Clic : fiche et télécommande · C : pupitre central</div>
       </div>
 
       <div class="focus-strip" id="focus-strip">

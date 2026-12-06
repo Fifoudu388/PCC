@@ -5,6 +5,7 @@ import { Store } from "./store.js";
 import { Synoptic } from "./synoptic.js";
 import * as P from "./panels.js";
 import * as D from "./dialogs.js";
+import * as Cam from "./cameras.js";
 
 const store = new Store(transport);
 const ui = {
@@ -77,6 +78,26 @@ function clearSelection() {
 async function runCommand(element) {
   const cmd = element.dataset.cmd;
   if (!cmd) return;
+  if (element.dataset.confirm) {
+    if (element.dataset.armed !== "1") {
+      element.dataset.armed = "1";
+      const label = element.textContent;
+      element.dataset.label = label;
+      element.textContent = "CONFIRMER ?";
+      element.classList.add("armed");
+      toast({ tone: "warn", title: "Confirmation requise", text: "Cliquez à nouveau sur le bouton pour exécuter la télécommande." });
+      setTimeout(() => {
+        if (element.dataset.armed !== "1") return;
+        element.dataset.armed = "0";
+        element.classList.remove("armed");
+        element.textContent = label;
+      }, 5000);
+      return;
+    }
+    element.dataset.armed = "0";
+    element.classList.remove("armed");
+    if (element.dataset.label) element.textContent = element.dataset.label;
+  }
   let args = {};
   try { args = JSON.parse(element.dataset.args || "{}"); } catch { args = {}; }
   if (element.dataset.fixed) {
@@ -91,7 +112,8 @@ async function runCommand(element) {
       value = node ? node.value : undefined;
     }
     if (value === undefined) return;
-    args[field] = typeof value === "string" && Number.isFinite(Number(value)) ? Number(value) : value;
+    const numeric = new Set(["seconds", "kmh", "segment", "value"]).has(field);
+    args[field] = numeric && Number.isFinite(Number(value)) ? Number(value) : value;
   };
   applyInput(element.dataset.input);
   applyInput(element.dataset.input2);
@@ -113,7 +135,47 @@ async function runCommand(element) {
     toast({ tone: "info", title: "Intervalle cible", text: `${result.headway} s — ${result.required} rames nécessaires.` });
   }
   if (cmd === "insert_reserve" && result.train) {
-    toast({ tone: "ok", title: "Rame de réserve", text: `${result.train} mise en service depuis le dépôt nord.` });
+    toast({ tone: "ok", title: "Rame de réserve", text: `${result.train} mise en service depuis le dépôt.` });
+  }
+  if (cmd === "train_service" && result.train) {
+    const label = result.service_kind === "TEST" ? "essai" : result.service_kind === "EMPTY" ? "sans voyageurs" : "commercial";
+    toast({ tone: "ok", title: "Service programmé", text: `${result.train} — service ${label}, mission ${result.mission}.` });
+  }
+  if (cmd === "line_section") {
+    const label = result.mode === "SINGLE" ? "Voie unique établie" : result.mode === "CLOSED" ? "Section fermée" : "Circulation normale rétablie";
+    toast({ tone: result.mode === "CLOSED" ? "crit" : result.mode === "SINGLE" ? "warn" : "ok",
+      title: label, text: `Section ${result.section}.` });
+  }
+  if (cmd === "train_action") {
+    const action = args.action;
+    const train = args.train || element.dataset.train || "Rame";
+    if (action === "emergency_stop") {
+      toast({ tone: "danger", title: "Arrêt d'urgence", text: `${train} — immobilisation demandée, reprise sur autorisation.` });
+    } else if (action === "resume") {
+      toast({ tone: "ok", title: "Reprise de circulation", text: `${train} — autorisation transmise.` });
+    } else if (action === "skip_next") {
+      toast({ tone: "warn", title: "Non-arrêt programmé", text: `${train} — desserte supprimée à la prochaine station.` });
+    } else if (action === "announce") {
+      toast({ tone: "info", title: "Annonce diffusée", text: `${train} — information voyageurs transmise.` });
+    } else if (action === "drive_mode") {
+      toast({ tone: "info", title: "Mode de conduite", text: `${train} — ${args.mode}.` });
+    } else if (action === "send_depot") {
+      toast({ tone: "warn", title: "Retrait du service", text: `${train} — acheminement vers le dépôt après le terminus.` });
+    } else if (action === "reset_train") {
+      toast({ tone: "ok", title: "Réarmement", text: `${train} — automatismes réinitialisés.` });
+    } else if (action === "tunnel_evacuation") {
+      toast({ tone: "crit", title: "Évacuation tunnel", text: `${train} — section interdite, rames retenues en amont.` });
+    } else if (action === "end_tunnel_evacuation") {
+      toast({ tone: "ok", title: "Fin d'évacuation", text: `${train} — rame vide, reprise du mouvement autorisée.` });
+    } else if (action === "normal_service") {
+      toast({ tone: "ok", title: "Service normal", text: `${train} — retour à la mission commerciale.` });
+    }
+  }
+  if (cmd === "station_emergency") {
+    toast({ tone: "crit", title: "Mode sécurité", text: "Station fermée, desserte suspendue et alarme critique levée." });
+  }
+  if (cmd === "station_clear_emergency") {
+    toast({ tone: "ok", title: "Fin d'alerte", text: "Station rouverte et desserte rétablie." });
   }
   if (cmd === "load_game" || cmd === "new_session") D.closeModal();
 }
@@ -221,6 +283,7 @@ function onSessionChanged(snapshot) {
   document.getElementById("train-search").value = "";
   document.getElementById("follow-train").classList.remove("active");
   D.closeModal();
+  Cam.closeCameras();
   synoptic.setFollow(false);
   synoptic.setSelection(ui.selection);
   toast({ tone: "info", title: "Nouvelle session", text: `${snapshot.session?.name || store.modeLabel()} — jour ${snapshot.sim?.day ?? 1}.` });
@@ -269,9 +332,11 @@ function wireUi() {
     });
   });
 
+  document.getElementById("btn-cameras")?.addEventListener("click", () => Cam.openCameras(store));
   document.getElementById("btn-dashboard").addEventListener("click", () => D.openDashboard(store, ui));
   document.getElementById("btn-saves").addEventListener("click", () => D.openSaves(store, ui));
   document.getElementById("btn-session").addEventListener("click", () => D.openSession(store, ui));
+  document.getElementById("btn-telecommand")?.addEventListener("click", () => D.openTelecommand(store, ui));
   document.getElementById("btn-help").addEventListener("click", () => D.openHelp());
   document.getElementById("boot-retry").addEventListener("click", () => window.location.reload());
 
@@ -344,6 +409,13 @@ function wireUi() {
   document.getElementById("view-nord").addEventListener("click", () => synoptic.viewPart("nord"));
 
   document.addEventListener("keydown", (event) => {
+    // Échap ferme toujours la fenêtre, même si le curseur est dans un champ.
+    if (event.key === "Escape") {
+      if (Cam.isCameraWallOpen()) Cam.closeCameras();
+      else if (D.isOpen()) D.closeModal();
+      else clearSelection();
+      return;
+    }
     const tag = document.activeElement?.tagName;
     if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
     if (event.code === "Space") {
@@ -353,13 +425,16 @@ function wireUi() {
     else if (event.key === "2") transport.command("set_speed", { value: 2 });
     else if (event.key === "5") transport.command("set_speed", { value: 5 });
     else if (event.key === "0") transport.command("set_speed", { value: 10 });
+    else if (event.key.toLowerCase() === "c" && !D.isOpen()) {
+      D.openTelecommand(store, ui);
+    }
+    else if (event.key.toLowerCase() === "v" && !D.isOpen()) {
+      Cam.openCameras(store);
+    }
     else if (event.key.toLowerCase() === "f") {
       ui.follow = !ui.follow;
       document.getElementById("follow-train").classList.toggle("active", ui.follow);
       synoptic.setFollow(ui.follow);
-    } else if (event.key === "Escape") {
-      if (D.isOpen()) D.closeModal();
-      else clearSelection();
     }
   });
 }

@@ -44,7 +44,9 @@ identifiant, mission, état ou prochaine station. Un clic ouvre la fiche de la r
 Représentation schématique à double voie : stations, quais, signaux, cantons, aiguillages,
 zones de retournement, dépôt et rames. Les rames sont colorées selon leur retard
 (vert / jaune / rouge / immobilisée). Les barres verticales sous les stations indiquent
-l'affluence ; un point rouge signale un équipement en défaut.
+l'affluence ; un point rouge signale un équipement en défaut. Une section en voie unique
+apparaît en pointillés jaunes, une section fermée ou une évacuation tunnel en rouge ; les
+rames d'essai et sans voyageurs portent un liseré ou un gris spécifique.
 
 - **Molette** : zoom centré sur le curseur.
 - **Glisser** : déplacement.
@@ -95,6 +97,21 @@ Actions disponibles selon l'état :
 - **RETIRER DU SERVICE** : la rame rejoint le terminus nord puis le dépôt ;
 - **METTRE EN SERVICE** pour une rame garée.
 
+**Service sur mesure** — le bloc SERVICE de la fiche rame permet de choisir le type de course
+et son parcours :
+
+- **COMMERCIAL**, **SANS VOYAGEURS** ou **RAME D'ESSAI** ;
+- station de départ et station d'arrivée ; la rame suit le plan jusqu'à l'arrivée, puis
+  s'immobilise à quai avec le flag **SERVICE TERMINÉ À QUAI** ;
+- **SERVICE NORMAL** rétablit la mission commerciale ;
+- une rame vide ou d'essai ne prend aucun voyageur et ses portes restent fermées hors arrêt
+  technique.
+
+**Évacuation tunnel** — disponible lorsque la rame est en interstation, à plus de 100 m d'un
+quai. La rame s'immobilise, les voyageurs sont évacués (charge ramenée à zéro), la section
+est interdite aux autres rames et une alarme critique est levée. **FIN D'ÉVACUATION**
+libère la section ; la rame repart ensuite en circulation.
+
 ### Fiche station
 
 Code, position, affluence, allongement d'arrêt, arrêt théorique, accès, équipements en
@@ -102,10 +119,77 @@ défaut, rames à proximité, incidents et communications liées. Boutons **ACC�
 RESTREINT / FERMER LA STATION** : une station fermée n'est plus desservie (les rames
 traversent sans ouverture des portes).
 
+### Pupitres de télécommande
+
+Les fiches rame et station s'ouvrent sur un pupitre de télécommande. Le bouton
+**TÉLÉCOMMANDES** du synoptique (raccourci `C`) ouvre le pupitre central de la ligne.
+
+**Pupitre de conduite (rame)**
+
+- **AUTO · ATO / MANUEL / DÉGRADÉ** : mode de conduite ; MANUEL et DÉGRADÉ allongent les
+  arrêts et réduisent la vitesse commerciale.
+- **ARRÊT D'URGENCE** : immobilise la rame (double clic de confirmation) ;
+  **REPRISE DE CIRCULATION** l'autorise à repartir.
+- **RÉARMEMENT** : réinitialise les automatismes et l'ordre de vitesse ; indisponible tant
+  qu'un arrêt PCC est actif (utilisez **REPRISE DE CIRCULATION**).
+- **+ 60 s / + 3 min / LEVER** : retarde le départ à quai ou en retournement.
+- **FERMER PORTES / ROUVRIR** : agit sur les portes à quai, sous réserve de la desserte.
+- **NON-ARRÊT SUIVANT / RÉTABLIR L'ARRÊT** : supprime la desserte de la prochaine station
+  (jamais au terminus) ou l'annule.
+- **40 / 60 / 80 / LIBÉRER** : ordre de vitesse temporaire, sans modifier la restriction de
+  canton.
+- **DIFFUSER** : annonce voyageurs à bord, reprise dans les communications.
+- **RETIRER DU SERVICE** : la rame termine son trajet puis rejoint le dépôt.
+
+**Pupitre de station**
+
+- **OUVRIR / RESTREINDRE / FERMER** : état d'accès ; une station fermée n'est plus desservie
+  et l'ouverture est interdite tant qu'une alerte de sécurité est active.
+- **PSD V1 et V2 — AUTO / OUV. / FERM.** : portes palières par voie. Condamnées, elles
+  suppriment l'échange voyageurs et imposent un arrêt technique de 3 s.
+- **ESC. / ASC.** : escaliers mécaniques et ascenseurs (NORMAL / ARRÊT).
+- **LUM. / CVC** : éclairage (NORMAL / ÉCO / NUIT) et climatisation (NORMAL / ÉCO / ARRÊT).
+- **TRAFIC NORMAL / INCIDENT / FERMETURE / DIFFUSER** : annonces sonores et écrans.
+- **ÉVACUATION / INCENDIE** : ferme la station, condamne les PSD, suspend la desserte et
+  lève une alarme critique ; **LEVÉE D'ALERTE** rouvre la station, les PSD restant à
+  remettre en AUTO depuis le pupitre.
+
+**Pupitre central**
+
+- **Régulation** : intervalle cible et nombre de rames nécessaires.
+- **Restrictions** : pose et levée d'une limitation de vitesse par canton.
+- **Aiguillages** : bascule entre commande centrale et locale (la commande locale allonge
+  les retournements).
+- **Dépôt** : mise en service d'une rame de réserve.
+- **Sections** : passage en **VOIE UNIQUE** (alternance des sens, limite 40 km/h),
+  **FERMER** une section à toute circulation, ou **RÉTABLIR** ; les sections perturbées
+  sont listées avec leur commande de rétablissement.
+- **Tables rames et stations** : arrêt/reprise, non-arrêt, ouverture/restriction/fermeture
+  directement depuis la vue d'ensemble ; badges ESSAI, VIDE et ÉVAC.
+
+Toute télécommande est journalisée. Les commandes sensibles demandent une confirmation en
+deux clics ; le moteur refuse une commande incohérente (rame hors service, PSD verrouillées
+en mode sécurité, station fermée, aiguillage en défaut, etc.). Un aiguillage en défaut ne
+peut être basculé qu'après traitement de l'incident ; une PSD en défaut suspend l'échange
+voyageurs sur sa voie, comme une PSD condamnée.
+
+### Mur de caméras
+
+Le bouton **CAMÉRAS** (raccourci `V`) ouvre un mur plein écran de 66 flux simulés : deux
+caméras par quai, une par tunnel et une au dépôt. Les filtres **TOUTES / STATIONS /
+TUNNELS / DÉPÔT** et la pagination permettent de parcourir les flux ; un clic ouvre la vue
+détaillée avec les métadonnées de la zone et un filmstrip.
+
+Les scènes sont dessinées en SVG à partir du snapshot : rames à quai ou en approche,
+silhouettes de voyageurs, portes palières, affluence, voie unique, section fermée et
+évacuation tunnel. Les badges signalent une rame à quai, une rame en approche, une
+perturbation ou une alarme de sécurité. **PLEIN ÉCRAN** agrandit le mur ; `Échap` le ferme.
+
 ### Fiche équipement
 
 Identification, type, station, état, incidents liés, impact. **ENGAGER UNE INTERVENTION**
-programme une remise en état (90 s) ; **RÉARMER** remet l'équipement en service immédiatement.
+programme une remise en état qui se termine automatiquement au bout de 90 s ; **RÉARMER**
+remet l'équipement en service immédiatement.
 
 ### Fiche incident
 
@@ -143,6 +227,8 @@ Rappel des raccourcis et des principes de simulation.
 5. **Retirer une rame** dégradée ou pour réduire le parc en fin de service.
 6. **Restreindre une vitesse** sur un canton : les temps de parcours augmentent réellement.
 7. **Fermer ou restreindre une station** en cas d'affluence ou d'incident d'accès.
+8. **Ouvrir le pupitre central** (`C`) pour agir sur plusieurs rames ou stations sans
+   changer de fiche.
 
 Une régulation efficace consiste à agir tôt sur les départs et à préférer l'isolation d'une
 porte au retrait d'une rame, coûteux en capacité.
@@ -169,6 +255,8 @@ journée ou un autre mode.
 | `Espace` | Pause / reprise |
 | `1`, `2`, `5`, `0` | Vitesse ×1, ×2, ×5, ×10 |
 | `F` | Suivre la rame sélectionnée |
+| `C` | Ouvrir le pupitre central de télécommandes |
+| `V` | Ouvrir le mur de caméras |
 | `Échap` | Fermer une fenêtre / désélectionner |
 
 ## Limites assumées

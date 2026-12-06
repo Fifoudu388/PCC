@@ -54,6 +54,14 @@ class Station:
     dwell_penalty: float = 0.0
     access_state: str = "OPEN"       # OPEN | RESTRICTED | CLOSED
     equipment: list = field(default_factory=list)
+    systems: dict = field(default_factory=lambda: {
+        "psd1": "AUTO", "psd2": "AUTO", "escalators": "NORMAL",
+        "lifts": "NORMAL", "lighting": "NORMAL", "hvac": "NORMAL",
+        "info": "NORMAL",
+    })
+    security: str = "NORMAL"         # NORMAL | EVACUATION | FIRE | SECURITY
+    access_before_security: str = "OPEN"
+    pa_message: str = ""
     corridor: str = "central"
 
     @property
@@ -66,6 +74,8 @@ class Station:
             "km": round(self.km, 1), "dwell": self.dwell, "kind": self.kind,
             "crowd": round(self.crowd, 1), "dwell_penalty": round(self.dwell_penalty, 1),
             "access": self.access_state, "is_terminus": self.is_terminus,
+            "systems": dict(self.systems), "security": self.security,
+            "pa_message": self.pa_message,
             "equipment": [e.to_dict() for e in self.equipment],
         }
 
@@ -81,6 +91,9 @@ class Segment:
     limit_kmh: int
     run_time: float
     restriction: int | None = None    # vitesse imposee par une restriction
+    single_track: bool = False        # voie unique : alternance des deux sens
+    closed: bool = False              # section interdite a toute circulation
+    single_dir: int | None = None     # sens autorise sur la voie unique (runtime)
 
     @property
     def length(self) -> float:
@@ -88,7 +101,10 @@ class Segment:
 
     @property
     def effective_limit(self) -> int:
-        return min(self.limit_kmh, self.restriction) if self.restriction else self.limit_kmh
+        limit = min(self.limit_kmh, self.restriction) if self.restriction else self.limit_kmh
+        if self.single_track:
+            limit = min(limit, 40)
+        return limit
 
     def to_dict(self) -> dict:
         return {
@@ -96,6 +112,8 @@ class Segment:
             "km0": round(self.km0, 1), "km1": round(self.km1, 1),
             "length": round(self.length, 0), "limit": self.effective_limit,
             "nominal_limit": self.limit_kmh, "run_time": round(self.run_time, 1),
+            "single_track": self.single_track, "closed": self.closed,
+            "single_dir": self.single_dir,
         }
 
 
@@ -108,10 +126,12 @@ class Switch:
     terminus_dir: int | None = None
     state: str = "NORMAL"    # NORMAL | DEFECT | LOCAL
     penalty: float = 0.0
+    defect: bool = False     # défaut infrastructure persistant, indépendant du mode
 
     def to_dict(self) -> dict:
         return {"id": self.id, "name": self.name, "kind": self.kind,
                 "km": round(self.km, 1), "state": self.state,
+                "defect": self.defect,
                 "terminus_dir": self.terminus_dir, "penalty": self.penalty}
 
 
@@ -299,6 +319,33 @@ class Network:
         return min((seg.effective_limit for seg in self.segments
                     if seg.km1 >= lo and seg.km0 <= hi), default=80)
 
+    # -- cameras ------------------------------------------------------------
+    def cameras(self) -> list[dict]:
+        """Cameras de supervision : quais, tunnels et depot."""
+        cameras: list[dict] = []
+        for st in self.stations:
+            for voie, suffix, direction in ((1, "Q1", "nord"), (2, "Q2", "sud")):
+                cameras.append({
+                    "id": f"CAM-{st.code}-{suffix}", "kind": "station",
+                    "station": st.id, "voie": voie, "corridor": st.corridor,
+                    "label": f"{st.name} · Quai {voie}",
+                    "sub": f"Voie {voie} — direction {direction}",
+                })
+        for seg in self.segments:
+            a = self.by_id[seg.from_id]
+            b = self.by_id[seg.to_id]
+            cameras.append({
+                "id": f"CAM-{seg.id}", "kind": "tunnel", "segment": seg.id,
+                "km": round((seg.km0 + seg.km1) / 2, 3),
+                "label": f"Tunnel {a.code}–{b.code}",
+                "sub": f"Interstation {a.name} → {b.name}",
+            })
+        cameras.append({
+            "id": "CAM-DEPOT", "kind": "depot", "label": "Dépôt nord · Garages",
+            "sub": "Centre de maintenance — voies de garage",
+        })
+        return cameras
+
     # -- export -------------------------------------------------------------
     def to_dict(self) -> dict:
         return {
@@ -315,4 +362,5 @@ class Network:
                 "north": {"km": round(self.north.km, 1), "switch": "A01"},
                 "south": {"km": round(self.south.km, 1), "switch": "A03"},
             },
+            "cameras": self.cameras(),
         }

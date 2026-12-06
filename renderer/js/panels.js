@@ -265,9 +265,11 @@ export function renderEquipment(store, ui) {
           <td>${escapeHtml(eq.station || "—")}</td>
           <td>${escapeHtml(EQUIP_TYPES[eq.type] || eq.type)}</td>
           <td><span class="state-chip ${eq.state}">${eq.state}</span></td>
-          <td>${eq.state !== "OK"
-            ? `<button class="btn tiny" data-cmd="equipment_action" data-args='${JSON.stringify({ equipment: eq.id, action: "dispatch" })}'>INTERVENIR</button>`
-            : `<button class="btn tiny ghost" data-open="equipment:${eq.id}">FICHE</button>`}</td>
+          <td>${eq.type === "switch"
+            ? `<button class="btn tiny ghost" data-open="equipment:${eq.id}">FICHE</button>`
+            : eq.state !== "OK"
+              ? `<button class="btn tiny" data-cmd="equipment_action" data-args='${JSON.stringify({ equipment: eq.id, action: "dispatch" })}'>INTERVENIR</button>`
+              : `<button class="btn tiny ghost" data-open="equipment:${eq.id}">FICHE</button>`}</td>
         </tr>`).join("")}</tbody>
       </table>
     </div>

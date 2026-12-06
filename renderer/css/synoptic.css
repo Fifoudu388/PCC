@@ -38,6 +38,8 @@
 .station-crowd.crit { fill: var(--danger); }
 .station-equip { fill: #506a7d; }
 .station-equip.defect { fill: var(--danger); }
+.station-hit { fill: rgba(85, 192, 221, 0.001); pointer-events: all; }
+.station-security { fill: var(--crit); stroke: #0b0f13; stroke-width: 0.6; animation: syn-blink 1.1s infinite; }
 
 /* Cantons / signaux */
 .signal { stroke: #0b0f13; stroke-width: 0.8; }
@@ -51,6 +53,21 @@
 .switch-shape.DEFECT { stroke: var(--danger); fill: rgba(224,96,90,0.2); }
 .switch-label { fill: #5d7180; font-size: 7px; font-family: var(--mono); }
 .switch-hit { fill: transparent; }
+
+/* Sections : voie unique, fermeture, évacuation tunnel */
+.section-band { stroke: transparent; stroke-width: 5; opacity: 0; pointer-events: none; }
+.section-band.SINGLE { stroke: var(--warn); opacity: 0.5; stroke-dasharray: 7 4; }
+.section-band.CLOSED { stroke: var(--crit, #ff5a52); opacity: 0.7; stroke-dasharray: 3 3; }
+.section-band.EVAC { stroke: var(--crit, #ff5a52); opacity: 0.95; animation: section-flash 1.1s infinite; }
+.section-tag { font-family: var(--mono); font-size: 6.5px; letter-spacing: 0.08em; fill: transparent; pointer-events: none; }
+.section-tag.SINGLE { fill: var(--warn); }
+.section-tag.CLOSED, .section-tag.EVAC { fill: var(--crit, #ff5a52); }
+@keyframes section-flash { 0%, 100% { opacity: 0.95; } 50% { opacity: 0.3; } }
+
+.train-body.EMPTY { fill: #4d616e; }
+.train-body.TEST { stroke: var(--warn); stroke-width: 1.2; }
+.train-body.EVACUATION { fill: #7e2b2b; stroke: var(--crit, #ff5a52); stroke-width: 1.4; }
+.train.evacuation .train-halo { fill: rgba(255, 90, 82, 0.22); }
 
 /* Segment labels */
 .segment-label { fill: #3f5364; font-size: 7px; font-family: var(--mono); letter-spacing: 0.02em; }
@@ -97,6 +114,8 @@
 .train.immobilized .train-body { animation: syn-blink 1.6s infinite; }
 @keyframes syn-blink { 50% { stroke-opacity: 0.35; } }
 .train.followed .train-halo { stroke: #ffe08a; stroke-dasharray: 3 2; }
+.train.skip .train-body { stroke-dasharray: 4 2; }
+.train.pcc-stop .train-body { stroke: var(--crit); stroke-width: 2; animation: syn-blink 0.9s infinite; }
 
 /* Divers */
 .syn-note { fill: #475d6c; font-size: 7.5px; letter-spacing: 0.04em; }

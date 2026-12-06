@@ -27,6 +27,23 @@ POST_TURNBACK_DWELL = 20.0
 TERMINUS_EXTRA_DWELL = 10.0
 SERVICE_FIRST_INSERTION = 30.0
 
+# Systèmes de station télécommandables depuis le PCC.
+STATION_SYSTEM_STATES = {
+    "psd1": ("AUTO", "OPEN", "CLOSED"),
+    "psd2": ("AUTO", "OPEN", "CLOSED"),
+    "escalators": ("NORMAL", "STOP"),
+    "lifts": ("NORMAL", "STOP"),
+    "lighting": ("NORMAL", "ECO", "NIGHT"),
+    "hvac": ("NORMAL", "ECO", "OFF"),
+    "info": ("NORMAL", "MESSAGE", "OFF"),
+}
+
+SYSTEM_LABELS = {
+    "psd1": "Portes palières voie 1", "psd2": "Portes palières voie 2",
+    "escalators": "Escaliers mécaniques", "lifts": "Ascenseurs",
+    "lighting": "Éclairage", "hvac": "Climatisation", "info": "Information voyageurs",
+}
+
 
 def trapezoid_speed(dist_m: float, elapsed: float, vmax: float,
                     accel: float = 1.0, brake: float = 1.05) -> float:
@@ -377,8 +394,20 @@ class Simulation:
             train, (k + 0.5) * cycle / max(1, self.cfg.in_service), timeline)
 
     def mission_code(self, train: Train) -> str:
-        terminus = self.net.terminus_for(train.dir)
-        return f"H{train.service_no or (train.idx_fleet + 1):02d}{'N' if train.dir == 1 else 'S'}"
+        service = train.service_no or (train.idx_fleet + 1)
+        if train.service_kind == "TEST":
+            return f"TEST{service:02d}"
+        suffix = f"{'N' if train.dir == 1 else 'S'}"
+        if train.service_kind == "EMPTY":
+            suffix += "V"
+        return f"H{service:02d}{suffix}"
+
+    def service_destination(self, train: Train) -> str:
+        if train.service_to:
+            station = self.net.by_id.get(train.service_to)
+            if station:
+                return station.code
+        return self.net.terminus_for(train.dir).code
 
     def _insert_train(self, train: Train, silent: bool = False,
                       terminus: str = "north") -> bool:
@@ -399,6 +428,11 @@ class Simulation:
         train.speed = 0.0
         train.delay = 0.0
         train.service_no = (train.idx_fleet + 1)
+        train.service_kind = "COMMERCIAL"
+        train.service_from = None
+        train.service_to = None
+        train.service_complete = False
+        train.evacuation = None
         train.mission = self.mission_code(train)
         train.destination = self.net.terminus_for(train.dir).code
         train.yard_slot = None
@@ -426,6 +460,13 @@ class Simulation:
         train.withdrawn = True
         train.speed = 0.0
         train.doors = "CLOSED"
+        train.evacuation = None
+        train.service_kind = "COMMERCIAL"
+        train.service_from = None
+        train.service_to = None
+        train.service_complete = False
+        train.pcc_stop = False
+        train.pcc_stop_reason = ""
         if slot:
             slot.train_id = train.id
             slot.state = "OCCUPIED"
@@ -517,27 +558,32 @@ class Simulation:
                 train.prev_station or self.net.north.id,
                 min(max(current_idx, 0), self.net.last_idx))
         station = self.net.stations[current_idx]
+        end_idx = self.net.index_of.get(train.service_to) if train.service_to else None
         plan = self._build_plan(station, current_idx, train.dir, t, initial_delay,
-                                first_dwell)
+                                first_dwell, end_idx=end_idx)
         train.plan = plan
         train.mission = self.mission_code(train)
-        train.destination = self.net.terminus_for(train.dir).code
+        train.destination = self.service_destination(train)
         train.scheduled_departure = plan[0]["dep"] if plan else None
 
     def _build_plan(self, from_station, from_idx: int, direction: int,
                     start_t: float, initial_delay: float = 0.0,
-                    first_dwell: float | None = None) -> list[dict]:
+                    first_dwell: float | None = None,
+                    end_idx: int | None = None) -> list[dict]:
         plan: list[dict] = []
         t = start_t
         margin = PLAN_MARGIN  # marge horaire de régulation
         dwell = from_station.dwell + 2 if first_dwell is None else first_dwell
         dep = t + dwell
         sign = 1 if direction == 1 else -1
+        stop_idx = end_idx if end_idx is not None else (self.net.last_idx if sign == 1 else 0)
         plan.append({"station": from_station.id, "idx": from_idx,
                      "arr": t - initial_delay, "dep": dep - initial_delay})
         idx = from_idx
         cursor = dep
         while 0 <= idx + sign <= self.net.last_idx:
+            if (sign == 1 and idx + sign > stop_idx) or (sign == -1 and idx + sign < stop_idx):
+                break
             nxt = self.net.stations[idx + sign]
             seg = self.net.segment_between(idx, idx + sign)
             arr = cursor + ((seg.run_time * margin) if seg else 60.0)
@@ -631,8 +677,12 @@ class Simulation:
                 base *= 1.15 + 0.35 * math.sin(self.sim_seconds / 900 + st.idx)
             if st.access_state == "RESTRICTED":
                 base *= 0.7
-            elif st.access_state == "CLOSED":
+            elif st.access_state == "CLOSED" or st.security != "NORMAL":
                 base = 0.0
+            if st.systems.get("escalators") == "STOP" or st.systems.get("lifts") == "STOP":
+                base *= 1.07
+            if st.systems.get("hvac") == "OFF":
+                base *= 1.04
             if self.incidents.has("crowding", station=st):
                 base *= 1.32
             target = max(0.0, min(100.0, base + self.rng.gauss(0, 1.5)))
@@ -653,10 +703,22 @@ class Simulation:
         return station.dwell_penalty
 
     def station_is_served(self, station) -> bool:
-        return station.access_state != "CLOSED"
+        return station.access_state != "CLOSED" and station.security == "NORMAL"
+
+    def psd_closed(self, station, direction: int) -> bool:
+        if station.systems.get(f"psd{direction}") == "CLOSED":
+            return True
+        eq = next((e for e in station.equipment
+                   if e.type == "psd" and e.meta.get("voie") == direction), None)
+        return bool(eq and eq.state == "DEFECT")
+
+    def boarding_allowed(self, station, direction: int) -> bool:
+        return self.station_is_served(station) and not self.psd_closed(station, direction)
 
     def compute_load(self, train: Train, station) -> float:
-        if station.access_state == "CLOSED":
+        if train.service_kind != "COMMERCIAL":
+            return 0.0
+        if not self.boarding_allowed(station, train.dir):
             return train.load
         alight = 0.28 + 0.25 * (1 - train.load)
         stay = max(0.0, train.load - alight)
@@ -670,21 +732,71 @@ class Simulation:
     # ------------------------------------------------------------------
     def _move_trains(self, dt: float) -> None:
         gaps = self._leader_gaps()
+        # Sections évacuées : plus aucune rame ne peut entrer, et celles qui
+        # seraient dans le même tunnel sont retenues.
+        evac_segments: set[str] = set()
+        for train in self.trains.values():
+            if train.evacuation and train.in_service:
+                seg = self.net.segment_at(train.phys)
+                if seg:
+                    evac_segments.add(seg.id)
+        # Réservation de la voie unique : le sens déjà engagé garde la priorité.
+        for seg in self.net.segments:
+            if not seg.single_track:
+                seg.single_dir = None
+                continue
+            occupants = [t for t in self.trains.values()
+                         if t.in_service and seg.km0 < t.phys < seg.km1]
+            if occupants:
+                seg.single_dir = occupants[0].dir
+            elif seg.single_dir is not None:
+                near = any(t.in_service and seg.km0 - 0.35 <= t.phys <= seg.km1 + 0.35
+                           for t in self.trains.values())
+                if not near:
+                    seg.single_dir = None
+
         for train in self.trains.values():
             if train.state in (GARAGE, MAINTENANCE, WITHDRAWN):
                 continue
-            if train.state in (DWELL, STOPPED, TURNBACK, IMMOBILIZED):
-                next_station = (self.net.stations[train.next_idx]
-                                if train.next_idx is not None and 0 <= train.next_idx <= self.net.last_idx
-                                else None)
-            else:
-                next_station = (self.net.stations[train.next_idx]
-                                if train.next_idx is not None and 0 <= train.next_idx <= self.net.last_idx
-                                else None)
+            self._maybe_skip(train)
+            next_station = (self.net.stations[train.next_idx]
+                            if train.next_idx is not None and 0 <= train.next_idx <= self.net.last_idx
+                            else None)
             limit = self.net.speed_limit_between(train.phys, next_station.km if next_station else train.phys)
-            if train.state == RUNNING and next_station is not None and next_station.access_state == "CLOSED":
-                limit = limit
             gap = gaps.get(train.id, 10000.0)
+
+            approach = None
+            if next_station is not None and train.prev_station:
+                prev = self.net.by_id.get(train.prev_station)
+                if prev is not None:
+                    approach = self.net.segment_between(prev.idx, next_station.idx)
+            if approach is None:
+                approach = self.net.segment_at(train.phys)
+            if approach is not None and train.state not in (TURNBACK, IMMOBILIZED):
+                if train.sign == 1:
+                    entry_dist = (approach.km0 - train.phys) * 1000.0
+                else:
+                    entry_dist = (train.phys - approach.km1) * 1000.0
+                outside = entry_dist >= -0.5
+                if approach.id in evac_segments and train.evacuation != "TUNNEL":
+                    gap = 0.0
+                if approach.closed and outside:
+                    gap = 0.0
+                if approach.single_track:
+                    if outside:
+                        if approach.single_dir is None and entry_dist <= 400:
+                            approach.single_dir = train.dir
+                        if approach.single_dir != train.dir:
+                            gap = 0.0
+                    else:
+                        # Section déjà engagée : ne jamais réserver le sens
+                        # d'une rame à l'autre. Si deux sens s'y trouvent
+                        # (activation tardive), la seconde rame s'arrête.
+                        if approach.single_dir is None:
+                            approach.single_dir = train.dir
+                        elif approach.single_dir != train.dir:
+                            gap = 0.0
+
             if next_station is not None and train.state in (RUNNING, DWELL, STOPPED):
                 seg = self.net.segment_at((train.phys + next_station.km) / 2.0)
                 if seg and self.incidents.is_segment_blocked(seg.id):
@@ -692,6 +804,37 @@ class Simulation:
             events = train.step(dt, self, gap, next_station, limit)
             for ev in events:
                 self._handle_train_event(ev)
+
+    def _maybe_skip(self, train: Train) -> None:
+        """Applique un non-arrêt lorsque la rame approche de la station visée."""
+        target = train.skip_station
+        if not target or train.state != RUNNING or train.next_idx is None:
+            return
+        if not 0 <= train.next_idx <= self.net.last_idx:
+            train.skip_station = None
+            return
+        station = self.net.stations[train.next_idx]
+        if station.id != target:
+            train.skip_station = None
+            return
+        if station.is_terminus:
+            train.skip_station = None
+            return
+        distance = (station.km - train.phys) * train.sign * 1000.0
+        if not 60.0 < distance <= 420.0:
+            return
+        if not 0 <= station.idx + train.sign <= self.net.last_idx:
+            return
+        following = self.net.stations[station.idx + train.sign]
+        train.next_idx = following.idx
+        train.skip_station = None
+        if train.plan and train.plan[0]["station"] == station.id:
+            train.plan.pop(0)
+            train.scheduled_departure = train.plan[0]["dep"] if train.plan else None
+        train.add_history(self.sim_seconds, f"Passage sans arrêt à {station.name} (ordre PCC)", "warn")
+        self.log("warn", "regulation", f"{train.id} — passage sans arrêt à {station.name}")
+        self.stats.record_action(f"Non-arrêt {station.name} ({train.id})")
+        self.emit("train_skipped", {"train": train.id, "station": station.id})
 
     def _leader_gaps(self) -> dict[str, float]:
         gaps: dict[str, float] = {}
@@ -808,6 +951,40 @@ class Simulation:
         if self.sim_seconds - self._last_condition_scan < 4:
             return
         self._last_condition_scan = self.sim_seconds
+        # Interventions maintenance : remise en service à l'échéance annoncée.
+        for eq in self.net.equipment:
+            eta = eq.meta.get("intervention")
+            if eta is None or self.sim_seconds < eta:
+                continue
+            eq.meta.pop("intervention", None)
+            eq.history.append({"t": self.sim_seconds, "text": "Intervention terminée"})
+            locked_psd = False
+            if eq.station_id:
+                st = self.net.station(eq.station_id)
+                if eq.type == "psd" and eq.meta.get("voie") in (1, 2):
+                    system = f"psd{eq.meta['voie']}"
+                    if st.security != "NORMAL":
+                        # La sécurité reste prioritaire : PSD condamnées et verrouillées.
+                        st.systems[system] = "CLOSED"
+                        locked_psd = True
+                    else:
+                        st.systems[system] = "AUTO"
+                elif eq.type == "escalator":
+                    st.systems["escalators"] = "NORMAL"
+                elif eq.type == "lift":
+                    st.systems["lifts"] = "NORMAL"
+            self.incidents.resolve_for_equipment(eq)
+            eq.state = "OFFLINE" if locked_psd else "OK"
+            self.log("info", "maintenance",
+                     f"{eq.label} — intervention terminée, équipement remis en service")
+        for sw in self.net.switches:
+            eq = next((e for e in self.net.equipment if e.id == f"EQ-{sw.id}"), None)
+            if not eq:
+                continue
+            desired = ("DEFECT" if (sw.defect or sw.state == "DEFECT")
+                       else "NORMAL" if sw.state == "NORMAL" else "MAINT")
+            if eq.state != desired:
+                eq.state = desired
         for train in self.trains.values():
             if not train.in_service:
                 continue
@@ -825,6 +1002,35 @@ class Simulation:
             else:
                 self.alarms.resolve_key(f"comms:{train.id}")
             self.alarms.resolve_key(f"hold:{train.id}")
+        for train in self.trains.values():
+            if train.pcc_stop:
+                self.alarms.raise_alarm("ALM-TR-030", "ATTENTION", train.id,
+                                        f"Arrêt PCC actif — {train.pcc_stop_reason or 'reprise non autorisée'}",
+                                        key=f"pccstop:{train.id}")
+            else:
+                self.alarms.resolve_key(f"pccstop:{train.id}")
+            if train.evacuation:
+                self.alarms.raise_alarm("ALM-TR-040", "CRITIQUE", train.id,
+                                        "Évacuation tunnel en cours — section interdite",
+                                        key=f"evac:{train.id}")
+            else:
+                self.alarms.resolve_key(f"evac:{train.id}")
+        for seg in self.net.segments:
+            closed_key = f"section-closed:{seg.id}"
+            single_key = f"section-single:{seg.id}"
+            if seg.closed:
+                self.alarms.raise_alarm("ALM-IF-062", "CRITIQUE", seg.id,
+                                        f"Section {seg.from_id}–{seg.to_id} fermée à toute circulation",
+                                        key=closed_key)
+                self.alarms.resolve_key(single_key)
+            elif seg.single_track:
+                self.alarms.raise_alarm("ALM-IF-063", "ATTENTION", seg.id,
+                                        f"Voie unique {seg.from_id}–{seg.to_id} — alternance des sens",
+                                        key=single_key)
+                self.alarms.resolve_key(closed_key)
+            else:
+                self.alarms.resolve_key(closed_key)
+                self.alarms.resolve_key(single_key)
         for station in self.net.stations:
             key = f"crowd:{station.id}"
             if station.crowd > 92:
@@ -833,6 +1039,20 @@ class Simulation:
                                         key=key)
             elif station.crowd < 72:
                 self.alarms.resolve_key(key)
+            for direction in (1, 2):
+                psd_key = f"psd:{station.id}:{direction}"
+                if self.psd_closed(station, direction):
+                    self.alarms.raise_alarm("ALM-ST-031", "ATTENTION", station.name,
+                                            f"Portes palières voie {direction} condamnées",
+                                            key=psd_key)
+                else:
+                    self.alarms.resolve_key(psd_key)
+            sec_key = f"security:{station.id}"
+            if station.security != "NORMAL":
+                self.alarms.raise_alarm("ALM-ST-050", "CRITIQUE", station.name,
+                                        f"Mode sécurité : {station.security}", key=sec_key)
+            else:
+                self.alarms.resolve_key(sec_key)
         active_incidents = self.incidents.active()
         for inc in active_incidents:
             if inc.severity in ("CRITIQUE", "DEFAUT"):
@@ -894,10 +1114,116 @@ class Simulation:
         return {"ok": False, "error": "Utilisez « Nouvelle session » pour réinitialiser la simulation."}
 
     def cmd_train_action(self, train: str, action: str, seconds: float | None = None,
-                         kmh: float | None = None) -> dict:
+                         kmh: float | None = None, mode: str | None = None,
+                         text: str | None = None) -> dict:
         tr = self.trains.get(train)
         if not tr:
             return {"ok": False, "error": "Rame inconnue"}
+        if action == "emergency_stop":
+            if not tr.in_service:
+                return {"ok": False, "error": "Rame hors service"}
+            if tr.evacuation:
+                return {"ok": False, "error": "Évacuation tunnel en cours : terminez l'évacuation"}
+            tr.pcc_stop = True
+            tr.pcc_stop_reason = "Arrêt d'urgence PCC"
+            tr.add_history(self.sim_seconds, "Arrêt d'urgence demandé par le PCC", "error")
+            self.log("error", "regulation", f"{train} — arrêt d'urgence PCC")
+            self.stats.record_action(f"Arrêt d'urgence {train}")
+            self.comms.create("RÉGULATION", "exploitation", "CRITIQUE",
+                              f"{train} : arrêt d'urgence demandé depuis le PCC. "
+                              "Reprise sur autorisation du poste de commande.")
+            return {"ok": True, "pcc_stop": True}
+        if action == "resume":
+            if tr.evacuation:
+                return {"ok": False, "error": "Évacuation tunnel en cours : terminez l'évacuation"}
+            if not tr.pcc_stop:
+                return {"ok": False, "error": "Aucun arrêt PCC actif"}
+            tr.pcc_stop = False
+            tr.pcc_stop_reason = ""
+            if tr.state == STOPPED:
+                tr.state = RUNNING
+                tr.blocked = False
+            tr.add_history(self.sim_seconds, "Reprise de circulation autorisée par le PCC", "ok")
+            self.log("info", "regulation", f"{train} — reprise de circulation autorisée")
+            self.stats.record_action(f"Reprise de circulation {train}")
+            return {"ok": True, "pcc_stop": False}
+        if action == "drive_mode":
+            value = (mode or "AUTO").upper()
+            if value not in ("AUTO", "MANUAL", "DEGRADED"):
+                return {"ok": False, "error": "Mode de conduite invalide"}
+            if value != "AUTO" and not tr.in_service:
+                return {"ok": False, "error": "Rame hors service"}
+            tr.drive_mode = value
+            label = {"AUTO": "pilotage automatique", "MANUAL": "conduite manuelle supervisée",
+                     "DEGRADED": "marche dégradée"}[value]
+            tr.add_history(self.sim_seconds, f"Mode de conduite : {label}", "info")
+            self.log("info", "regulation", f"{train} — mode de conduite {value}")
+            self.stats.record_action(f"Mode {value} sur {train}")
+            return {"ok": True, "drive_mode": value}
+        if action == "close_doors":
+            if tr.state != DWELL:
+                return {"ok": False, "error": "Fermeture des portes possible uniquement à quai"}
+            tr.doors = "CLOSED"
+            tr.dwell_left = min(tr.dwell_left, 1.5)
+            tr.add_history(self.sim_seconds, "Fermeture des portes commandée", "info")
+            self.log("info", "regulation", f"{train} — fermeture des portes commandée à quai")
+            return {"ok": True, "dwell_left": round(tr.dwell_left, 1)}
+        if action == "open_doors":
+            if tr.state != DWELL:
+                return {"ok": False, "error": "Ouverture des portes possible uniquement à quai"}
+            station_now = self.net.station(tr.prev_station) if tr.prev_station else None
+            if station_now is None or not self.boarding_allowed(station_now, tr.dir):
+                return {"ok": False, "error": "Desserte suspendue : ouverture interdite"}
+            tr.doors = "OPEN"
+            tr.dwell_left = max(tr.dwell_left, 6.0)
+            tr.add_history(self.sim_seconds, "Réouverture des portes commandée", "info")
+            self.log("info", "regulation", f"{train} — réouverture des portes à quai")
+            return {"ok": True}
+        if action == "skip_next":
+            if tr.state not in (RUNNING, DWELL):
+                return {"ok": False, "error": "Non-arrêt possible en circulation ou à quai"}
+            if tr.next_idx is None or not 0 <= tr.next_idx <= self.net.last_idx:
+                return {"ok": False, "error": "Aucune station suivante"}
+            station = self.net.stations[tr.next_idx]
+            if station.is_terminus:
+                return {"ok": False, "error": "Le terminus ne peut pas être supprimé"}
+            if tr.state == RUNNING:
+                distance = (station.km - tr.phys) * tr.sign * 1000.0
+                if distance <= 60.0:
+                    return {"ok": False, "error": "Trop proche de la station : non-arrêt impossible"}
+            tr.skip_station = station.id
+            tr.add_history(self.sim_seconds, f"Non-arrêt programmé à {station.name}", "warn")
+            self.log("warn", "regulation", f"{train} — non-arrêt programmé à {station.name}")
+            self.stats.record_action(f"Non-arrêt {station.name} ({train})")
+            return {"ok": True, "station": station.id}
+        if action == "clear_skip":
+            tr.skip_station = None
+            tr.add_history(self.sim_seconds, "Non-arrêt annulé", "info")
+            return {"ok": True}
+        if action == "announce":
+            message = (text or "").strip()
+            if not message:
+                return {"ok": False, "error": "Message vide"}
+            message = message[:160]
+            tr.add_history(self.sim_seconds, f"Annonce voyageurs : {message}", "info")
+            self.comms.create(f"PCC · {train}", "information voyageurs", "INFO", message)
+            self.log("info", "communication", f"{train} — annonce voyageurs diffusée")
+            return {"ok": True}
+        if action == "reset_train":
+            if tr.evacuation:
+                return {"ok": False, "error": "Évacuation tunnel en cours : terminez l'évacuation"}
+            if tr.pcc_stop:
+                return {"ok": False, "error": "Arrêt PCC actif : utilisez la reprise de circulation"}
+            tr.pcc_stop = False
+            tr.pcc_stop_reason = ""
+            tr.speed_override = None
+            tr.drive_mode = "AUTO"
+            if tr.state == STOPPED:
+                tr.state = RUNNING
+            tr.add_history(self.sim_seconds, "Réarmement des automatismes effectué", "ok")
+            self.log("info", "maintenance", f"{train} — réarmement des automatismes")
+            self.stats.record_action(f"Réarmement {train}")
+            return {"ok": True}
         if action == "hold":
             if tr.state not in (DWELL, TURNBACK):
                 return {"ok": False, "error": "Retardement possible uniquement à quai ou en retournement"}
@@ -913,9 +1239,11 @@ class Simulation:
             tr.hold_reason = ""
             self.log("info", "regulation", f"{train} — retardement levé")
             return {"ok": True}
-        if action == "withdraw":
+        if action in ("withdraw", "send_depot"):
             if not tr.in_service:
                 return {"ok": False, "error": "Rame déjà hors service"}
+            if tr.evacuation:
+                return {"ok": False, "error": "Évacuation tunnel en cours : terminez l'évacuation"}
             tr.withdrawn = True
             tr.add_history(self.sim_seconds, "Retrait du service demandé par le PCC", "warn")
             self.log("warn", "regulation", f"{train} — retrait du service demandé")
@@ -977,19 +1305,86 @@ class Simulation:
         if action == "clear_slow_order":
             tr.speed_override = None
             return {"ok": True}
-        if action == "change_mission":
-            idx = self.net.index_of.get(tr.next_idx and self.net.stations[tr.next_idx].id
-                                        if tr.next_idx is not None and 0 <= tr.next_idx <= self.net.last_idx
-                                        else tr.prev_station, 0)
-            if tr.state not in (DWELL, TURNBACK):
-                return {"ok": False, "error": "Changement de mission possible uniquement à quai"}
-            if tr.next_idx is None:
-                return {"ok": False, "error": "Mission non modifiable"}
-            # Retournement anticipé : la rame repart en sens inverse au prochain terminus atteint
-            tr.withdrawn = False
-            tr.add_history(self.sim_seconds, "Mission modifiée — retournement anticipé", "info")
-            self.log("info", "regulation", f"{train} — mission modifiée, retournement anticipé")
-            self.stats.record_action(f"Modification de mission {train}")
+        if action == "tunnel_evacuation":
+            if not tr.in_service:
+                return {"ok": False, "error": "Rame hors service"}
+            if tr.evacuation:
+                return {"ok": False, "error": "Évacuation déjà en cours"}
+            nearest = min(abs(tr.phys - st.km) * 1000.0 for st in self.net.stations)
+            if tr.state in (DWELL, TURNBACK) or nearest < 100:
+                return {"ok": False,
+                        "error": "Rame à quai ou trop proche d'une station : utilisez l'évacuation de station"}
+            tr.evacuation = "TUNNEL"
+            tr.state = IMMOBILIZED
+            tr.blocked = True
+            tr.pcc_stop = True
+            tr.pcc_stop_reason = "Évacuation tunnel"
+            tr.speed = 0.0
+            tr.doors = "CLOSED"
+            tr.load = 0.0
+            tr.passengers = 0
+            tr.dwell_left = 3600
+            tr.waiting_authority = True
+            tr.add_history(self.sim_seconds, "Évacuation tunnel déclenchée par le PCC", "error")
+            self.alarms.raise_alarm("ALM-TR-040", "CRITIQUE", tr.id,
+                                    "Évacuation tunnel en cours — circulation interrompue",
+                                    key=f"evac:{tr.id}")
+            self.log("error", "regulation",
+                     f"{train} — évacuation tunnel déclenchée entre deux stations")
+            self.comms.create("RÉGULATION", "exploitation", "CRITIQUE",
+                              f"{train} : évacuation tunnel en cours. Circulation interrompue dans le tunnel. "
+                              "Équipes d'intervention et information voyageurs engagées.")
+            self.stats.record_action(f"Évacuation tunnel {train}")
+            self.emit("train_evacuation", {"train": train, "mode": "TUNNEL"})
+            return {"ok": True, "evacuation": "TUNNEL"}
+        if action == "end_tunnel_evacuation":
+            if tr.evacuation != "TUNNEL":
+                return {"ok": False, "error": "Aucune évacuation tunnel active"}
+            tr.evacuation = None
+            tr.blocked = False
+            tr.pcc_stop = False
+            tr.pcc_stop_reason = ""
+            tr.state = STOPPED
+            tr.speed = 0.0
+            tr.dwell_left = 0
+            tr.waiting_authority = True
+            tr.doors = "CLOSED"
+            self.alarms.resolve_key(f"evac:{tr.id}")
+            tr.add_history(self.sim_seconds, "Évacuation tunnel terminée — rame vide", "ok")
+            self.log("info", "regulation",
+                     f"{train} — évacuation tunnel terminée, reprise du mouvement autorisée")
+            self.comms.create("RÉGULATION", "exploitation", "ATTENTION",
+                              f"{train} : évacuation terminée. La rame est vide et peut rejoindre le terminus.")
+            self.stats.record_action(f"Fin d'évacuation tunnel {train}")
+            return {"ok": True}
+        if action == "normal_service":
+            if not tr.in_service:
+                return {"ok": False, "error": "Rame hors service : utilisez une mise en service"}
+            if tr.evacuation:
+                return {"ok": False, "error": "Évacuation tunnel en cours : terminez l'évacuation"}
+            if tr.state != DWELL or not tr.prev_station:
+                return {"ok": False, "error": "Service normal modifiable uniquement à quai"}
+            station = self.net.station(tr.prev_station)
+            tr.service_kind = "COMMERCIAL"
+            tr.service_from = None
+            tr.service_to = None
+            tr.service_complete = False
+            tr.speed_override = None
+            tr.destination = self.net.terminus_for(tr.dir).code
+            tr.doors = "OPEN" if self.boarding_allowed(station, tr.dir) else "CLOSED"
+            tr.dwell_left = max(15.0, tr.dwell_left)
+            if station.is_terminus:
+                tr.pending_turnback = True
+                tr.next_idx = station.idx - tr.sign
+                tr.plan = []
+                tr.scheduled_departure = self.sim_seconds + tr.dwell_left
+            else:
+                tr.next_idx = station.idx + tr.sign
+                self.begin_trip(tr, self.sim_seconds, first_dwell=tr.dwell_left)
+            tr.mission = self.mission_code(tr)
+            tr.add_history(self.sim_seconds, "Retour au service commercial normal", "ok")
+            self.log("info", "regulation", f"{train} — retour au service commercial normal")
+            self.stats.record_action(f"Service normal rétabli {train}")
             return {"ok": True}
         return {"ok": False, "error": f"Action rame inconnue : {action}"}
 
@@ -1005,6 +1400,126 @@ class Simulation:
         self.log("info", "regulation", f"{tr.id} — rame de réserve insérée")
         return {"ok": True, "train": tr.id}
 
+    def cmd_train_service(self, train: str, kind: str = "COMMERCIAL",
+                          start: str | None = None, end: str | None = None) -> dict:
+        """Programme un service sur mesure : commercial, vide ou essai."""
+        tr = self.trains.get(train)
+        if not tr:
+            return {"ok": False, "error": "Rame inconnue"}
+        value = (kind or "COMMERCIAL").upper()
+        if value not in ("COMMERCIAL", "EMPTY", "TEST"):
+            return {"ok": False, "error": "Type de service invalide"}
+        if not start or not end:
+            return {"ok": False, "error": "Sélectionnez une station de départ et une station d'arrivée"}
+        start_st = self.net.by_id.get(start)
+        end_st = self.net.by_id.get(end)
+        if not start_st or not end_st:
+            return {"ok": False, "error": "Station de départ ou d'arrivée inconnue"}
+        if start_st.id == end_st.id:
+            return {"ok": False, "error": "Le départ et l'arrivée doivent être différents"}
+        sign = 1 if end_st.idx > start_st.idx else -1
+        inactive = tr.state in (GARAGE, MAINTENANCE, WITHDRAWN)
+        if not inactive:
+            if tr.evacuation:
+                return {"ok": False, "error": "Évacuation tunnel en cours : terminez l'évacuation"}
+            if tr.pcc_stop:
+                return {"ok": False, "error": "Arrêt PCC actif : autorisez la reprise avant de changer de service"}
+            if tr.state != DWELL or tr.prev_station != start_st.id:
+                return {"ok": False,
+                        "error": f"La rame doit être à quai à {start_st.name} pour prendre ce service"}
+        else:
+            if any(t.id != tr.id and t.in_service and t.state == DWELL
+                   and t.prev_station == start_st.id for t in self.trains.values()):
+                return {"ok": False,
+                        "error": f"Quai de {start_st.name} déjà occupé par une rame en service"}
+            for slot in self.net.depot_slots:
+                if slot.train_id == tr.id:
+                    slot.train_id = None
+                    slot.state = "FREE"
+            tr.withdrawn = False
+            tr.blocked = False
+            tr.pcc_stop = False
+            tr.pcc_stop_reason = ""
+            tr.evacuation = None
+            tr.yard_slot = None
+            tr.delay = 0.0
+            tr.speed = 0.0
+            tr.load = 0.0
+            tr.passengers = 0
+            tr.service_no = tr.idx_fleet + 1
+            self.stats.service_started = True
+
+        tr.dir = sign
+        tr.phys = start_st.km
+        tr.prev_station = start_st.id
+        tr.next_idx = start_st.idx + sign
+        tr.state = DWELL
+        tr.pending_turnback = False
+        tr.service_complete = False
+        tr.service_kind = value
+        tr.service_from = start_st.id
+        tr.service_to = end_st.id
+        tr.skip_station = None
+        tr.speed_override = 60 if value == "TEST" else None
+        tr.dwell_left = 35.0 if inactive else max(15.0, tr.dwell_left)
+        tr.dwell_base = tr.dwell_left
+        tr.doors = ("OPEN" if value == "COMMERCIAL"
+                    and self.boarding_allowed(start_st, sign) else "CLOSED")
+        if value != "COMMERCIAL":
+            tr.load = 0.0
+            tr.passengers = 0
+        tr.plan = []
+        self.begin_trip(tr, self.sim_seconds, first_dwell=tr.dwell_left)
+        tr.mission = self.mission_code(tr)
+        tr.destination = end_st.code
+        label = {"COMMERCIAL": "commercial", "EMPTY": "hors voyageurs",
+                 "TEST": "essai"}[value]
+        tr.add_history(self.sim_seconds,
+                       f"Service {label} programmé : {start_st.name} → {end_st.name}", "ok")
+        self.log("info", "regulation",
+                 f"{train} — service {label} : {start_st.name} → {end_st.name} ({tr.mission})")
+        self.comms.create("RÉGULATION", "exploitation", "INFO",
+                          f"{train} : service {label} programmé de {start_st.name} à {end_st.name}.")
+        self.stats.record_action(f"Service {label} {train} : {start_st.name} → {end_st.name}")
+        if inactive:
+            self.emit("train_inserted", {"train": tr.id})
+        return {"ok": True, "train": tr.id, "mission": tr.mission,
+                "service_kind": value, "from": start_st.id, "to": end_st.id}
+
+    def cmd_line_section(self, section: int | str, mode: str = "NORMAL") -> dict:
+        """Rétrécissement (voie unique) ou fermeture d'une section interstation."""
+        seg = None
+        try:
+            seg = next((s for s in self.net.segments if s.idx == int(section)), None)
+        except (TypeError, ValueError):
+            seg = next((s for s in self.net.segments if s.id == section), None)
+        if seg is None:
+            return {"ok": False, "error": "Section inconnue"}
+        value = (mode or "NORMAL").upper()
+        if value not in ("NORMAL", "SINGLE", "CLOSED"):
+            return {"ok": False, "error": "Mode de section invalide"}
+        if value == "SINGLE":
+            inside = [t for t in self.trains.values()
+                      if t.in_service and seg.km0 < t.phys < seg.km1]
+            if len({t.dir for t in inside}) > 1:
+                return {"ok": False,
+                        "error": "Section occupée dans les deux sens : attendez son dégagement"}
+        seg.single_track = value == "SINGLE"
+        seg.closed = value == "CLOSED"
+        seg.single_dir = None
+        labels = {"NORMAL": "circulation normale rétablie",
+                  "SINGLE": "voie unique — alternance des deux sens",
+                  "CLOSED": "section fermée à toute circulation"}
+        a = self.net.by_id[seg.from_id]
+        b = self.net.by_id[seg.to_id]
+        self.log("error" if value == "CLOSED" else "warn" if value == "SINGLE" else "info",
+                 "infrastructure", f"{a.name}–{b.name} — {labels[value]}")
+        self.stats.record_action(f"Section {seg.id} : {value}")
+        self.comms.create("INFRASTRUCTURE", "technique",
+                          "CRITIQUE" if value == "CLOSED" else "ATTENTION" if value == "SINGLE" else "INFO",
+                          f"Section {a.name}–{b.name} : {labels[value]}.")
+        return {"ok": True, "section": seg.id, "mode": value}
+
     def cmd_set_headway(self, seconds: float) -> dict:
         value = max(90, min(600, float(seconds)))
         self.cfg.headway = int(value)
@@ -1019,6 +1534,8 @@ class Simulation:
         st = self.net.station(station)
         if state not in ("OPEN", "RESTRICTED", "CLOSED"):
             return {"ok": False, "error": "État d'accès invalide"}
+        if st.security != "NORMAL" and state == "OPEN":
+            return {"ok": False, "error": "Mode sécurité actif : levez l'alerte avant de rouvrir"}
         st.access_state = state
         label = {"OPEN": "ouvert", "RESTRICTED": "accès restreint", "CLOSED": "fermé"}[state]
         self.log("warn" if state != "OPEN" else "info", "station",
@@ -1027,6 +1544,119 @@ class Simulation:
         self.comms.create(st.name, "agent de station", "ATTENTION" if state != "OPEN" else "INFO",
                           f"Accès {label} pris en compte. Information voyageurs diffusée.")
         return {"ok": True}
+
+    def cmd_station_system(self, station: str, system: str, state: str) -> dict:
+        """Télécommande d'un système de station (PSD, escaliers, CVC, etc.)."""
+        st = self.net.station(station)
+        allowed = STATION_SYSTEM_STATES.get(system)
+        if not allowed:
+            return {"ok": False, "error": "Système de station inconnu"}
+        value = (state or "").upper()
+        if value not in allowed:
+            return {"ok": False, "error": "État invalide pour ce système"}
+        if system in ("psd1", "psd2") and value != "CLOSED" and st.security != "NORMAL":
+            return {"ok": False, "error": "Mode sécurité actif : PSD verrouillées"}
+        st.systems[system] = value
+        if system in ("psd1", "psd2"):
+            voie = 1 if system == "psd1" else 2
+            eq = next((e for e in st.equipment
+                       if e.type == "psd" and e.meta.get("voie") == voie), None)
+            if eq:
+                if value == "CLOSED" and eq.state == "OK":
+                    eq.state = "OFFLINE"
+                elif value in ("AUTO", "OPEN") and eq.state == "OFFLINE":
+                    eq.state = "OK"
+        if system in ("escalators", "lifts"):
+            etype = "escalator" if system == "escalators" else "lift"
+            eq = next((e for e in st.equipment if e.type == etype), None)
+            if eq:
+                if value == "STOP" and eq.state == "OK":
+                    eq.state = "OFFLINE"
+                elif value == "NORMAL" and eq.state == "OFFLINE":
+                    eq.state = "OK"
+        label = SYSTEM_LABELS.get(system, system)
+        self.log("warn" if value not in ("AUTO", "NORMAL", "OPEN", "MESSAGE") else "info",
+                 "station", f"{st.name} — {label} : {value}")
+        self.stats.record_action(f"{st.name} : {label} → {value}")
+        return {"ok": True, "system": system, "state": value}
+
+    def cmd_station_announcement(self, station: str, text: str,
+                                 channel: str = "PA") -> dict:
+        """Diffusion d'une annonce voyageurs depuis le PCC."""
+        st = self.net.station(station)
+        message = (text or "").strip()
+        if not message:
+            return {"ok": False, "error": "Message vide"}
+        message = message[:200]
+        st.pa_message = message
+        st.systems["info"] = "MESSAGE"
+        self.comms.create(st.name, "information voyageurs", "INFO",
+                          f"Annonce PCC ({channel}) : {message}")
+        self.log("info", "communication", f"{st.name} — annonce {channel} diffusée")
+        self.stats.record_action(f"Annonce voyageurs à {st.name}")
+        return {"ok": True}
+
+    def cmd_station_emergency(self, station: str, kind: str = "EVACUATION") -> dict:
+        """Déclenche un mode sécurité : évacuation, incendie ou sûreté."""
+        st = self.net.station(station)
+        value = (kind or "EVACUATION").upper()
+        labels = {"EVACUATION": "Évacuation", "FIRE": "Alerte incendie",
+                  "SECURITY": "Alerte sûreté"}
+        if value not in labels:
+            return {"ok": False, "error": "Type d'alerte inconnu"}
+        if st.security == "NORMAL":
+            st.access_before_security = st.access_state
+        st.security = value
+        st.access_state = "CLOSED"
+        st.systems["info"] = "MESSAGE"
+        for voie, system in ((1, "psd1"), (2, "psd2")):
+            st.systems[system] = "CLOSED"
+            eq = next((e for e in st.equipment
+                       if e.type == "psd" and e.meta.get("voie") == voie), None)
+            if eq and eq.state == "OK":
+                eq.state = "OFFLINE"
+        self.alarms.raise_alarm("ALM-ST-050", "CRITIQUE", st.name,
+                                f"{labels[value]} — station fermée, desserte suspendue",
+                                key=f"security:{st.id}")
+        self.log("error", "station", f"{st.name} — {labels[value].lower()} déclenchée depuis le PCC")
+        self.comms.create(st.name, "agent de station", "CRITIQUE",
+                          f"{labels[value]} : accès condamnés, évacuation des quais en cours.")
+        self.stats.record_action(f"{labels[value]} à {st.name}")
+        return {"ok": True, "security": value}
+
+    def cmd_station_clear_emergency(self, station: str) -> dict:
+        st = self.net.station(station)
+        st.security = "NORMAL"
+        st.access_state = (st.access_before_security
+                           if st.access_before_security in ("OPEN", "RESTRICTED", "CLOSED")
+                           else "OPEN")
+        st.access_before_security = "OPEN"
+        if st.systems.get("info") == "MESSAGE":
+            st.systems["info"] = "NORMAL"
+        self.alarms.resolve_key(f"security:{st.id}")
+        self.log("info", "station", f"{st.name} — alerte de sécurité levée, accès rouverts")
+        self.comms.create(st.name, "agent de station", "INFO",
+                          "Fin d'alerte : station rouverte, desserte reprise.")
+        self.stats.record_action(f"Levée d'alerte à {st.name}")
+        return {"ok": True}
+
+    def cmd_switch_control(self, switch: str, mode: str = "NORMAL") -> dict:
+        """Bascule un aiguillage entre commande centrale et commande locale."""
+        sw = next((s for s in self.net.switches if s.id == switch), None)
+        if not sw:
+            return {"ok": False, "error": "Aiguillage inconnu"}
+        value = (mode or "NORMAL").upper()
+        if value not in ("NORMAL", "LOCAL"):
+            return {"ok": False, "error": "Mode d'aiguillage invalide"}
+        if sw.defect or sw.state == "DEFECT":
+            return {"ok": False,
+                    "error": "Aiguillage en défaut : intervention infrastructure requise"}
+        sw.state = value
+        sw.penalty = 35.0 if value == "LOCAL" else 0.0
+        self.log("warn" if value == "LOCAL" else "info", "infrastructure",
+                 f"{sw.name} — commande {'locale' if value == 'LOCAL' else 'centrale'}")
+        self.stats.record_action(f"{sw.id} : commande {value}")
+        return {"ok": True, "state": value}
 
     def cmd_set_restriction(self, segment: int, kmh: float) -> dict:
         seg = next((s for s in self.net.segments if s.idx == int(segment)), None)
@@ -1047,6 +1677,9 @@ class Simulation:
         return {"ok": True}
 
     def cmd_equipment_action(self, equipment: str, action: str) -> dict:
+        if equipment.startswith("EQ-"):
+            return {"ok": False,
+                    "error": "Aiguillage : utilisez la commande centrale ou locale"}
         eq = next((e for e in self.net.equipment if e.id == equipment), None)
         if not eq:
             return {"ok": False, "error": "Équipement inconnu"}
@@ -1061,7 +1694,19 @@ class Simulation:
                               f"Intervention programmée sur {eq.label}. Délai estimé : 1 min 30.")
             return {"ok": True, "eta": 90}
         if action == "reset":
+            if eq.type == "psd" and eq.station_id:
+                st = self.net.station(eq.station_id)
+                if st.security != "NORMAL":
+                    return {"ok": False, "error": "Mode sécurité actif : PSD verrouillées"}
             eq.state = "OK"
+            if eq.station_id:
+                st = self.net.station(eq.station_id)
+                if eq.type == "psd" and eq.meta.get("voie") in (1, 2):
+                    st.systems[f"psd{eq.meta['voie']}"] = "AUTO"
+                elif eq.type == "escalator":
+                    st.systems["escalators"] = "NORMAL"
+                elif eq.type == "lift":
+                    st.systems["lifts"] = "NORMAL"
             eq.history.append({"t": self.sim_seconds, "text": "Réarmement effectué"})
             self.incidents.resolve_for_equipment(eq)
             self.log("info", "maintenance", f"{eq.label} — réarmement effectué")
@@ -1148,6 +1793,11 @@ class Simulation:
             "passengers": sum(t.passengers for t in active),
             "km": round(sum(t.odometer for t in active) / 1000.0, 1),
             "fleet": len(self.trains),
+            "single_track": sum(1 for s in self.net.segments if s.single_track),
+            "closed_sections": sum(1 for s in self.net.segments if s.closed),
+            "tunnel_evacuations": sum(1 for t in self.trains.values() if t.evacuation),
+            "empty_trains": sum(1 for t in active if t.service_kind == "EMPTY"),
+            "test_trains": sum(1 for t in active if t.service_kind == "TEST"),
         }
 
     def snapshot(self) -> dict:
@@ -1242,14 +1892,25 @@ class Simulation:
                 "passengers_carried": t.passengers_carried, "history": t.history,
                 "withdrawn": t.withdrawn, "op_state": t.op_state,
                 "yard_slot": t.yard_slot, "hold_reason": t.hold_reason,
+                "drive_mode": t.drive_mode, "skip_station": t.skip_station,
+                "pcc_stop": t.pcc_stop, "pcc_stop_reason": t.pcc_stop_reason,
+                "service_kind": t.service_kind, "service_from": t.service_from,
+                "service_to": t.service_to, "service_complete": t.service_complete,
+                "evacuation": t.evacuation,
             } for tid, t in self.trains.items()},
             "stations": {st.id: {"crowd": st.crowd, "access": st.access_state,
-                                 "dwell_penalty": st.dwell_penalty}
+                                 "access_before_security": st.access_before_security,
+                                 "dwell_penalty": st.dwell_penalty,
+                                 "systems": dict(st.systems), "security": st.security,
+                                 "pa_message": st.pa_message}
                          for st in self.net.stations},
             "equipment": {e.id: {"state": e.state, "meta": e.meta}
                           for e in self.net.equipment},
-            "segments": {s.id: {"restriction": s.restriction} for s in self.net.segments},
-            "switches": {s.id: {"state": s.state, "penalty": s.penalty} for s in self.net.switches},
+            "segments": {s.id: {"restriction": s.restriction,
+                                "single_track": s.single_track,
+                                "closed": s.closed} for s in self.net.segments},
+            "switches": {s.id: {"state": s.state, "penalty": s.penalty,
+                                 "defect": s.defect} for s in self.net.switches},
             "depot": [{"id": s.id, "train_id": s.train_id, "state": s.state}
                       for s in self.net.depot_slots],
             "alarms": self.alarms.export(),
@@ -1300,7 +1961,9 @@ class Simulation:
                         "load", "doors", "tech", "speed_factor", "dwell_extra",
                         "blocked", "odometer", "trips", "passengers",
                         "passengers_carried", "withdrawn", "op_state", "yard_slot",
-                        "hold_reason", "history"):
+                        "hold_reason", "drive_mode", "skip_station", "pcc_stop",
+                        "pcc_stop_reason", "history", "service_kind", "service_from",
+                        "service_to", "service_complete", "evacuation"):
                 if key in td:
                     setattr(train, key, td[key])
             self.trains[tid] = train
@@ -1309,7 +1972,11 @@ class Simulation:
             if st:
                 st.crowd = sd.get("crowd", st.crowd)
                 st.access_state = sd.get("access", "OPEN")
+                st.access_before_security = sd.get("access_before_security", "OPEN")
                 st.dwell_penalty = sd.get("dwell_penalty", 0.0)
+                st.systems.update(sd.get("systems") or {})
+                st.security = sd.get("security", "NORMAL")
+                st.pa_message = sd.get("pa_message", "")
         for eid, ed in data.get("equipment", {}).items():
             eq = next((e for e in self.net.equipment if e.id == eid), None)
             if eq:
@@ -1319,11 +1986,15 @@ class Simulation:
             seg = next((s for s in self.net.segments if s.id == sid), None)
             if seg:
                 seg.restriction = sd.get("restriction")
+                seg.single_track = bool(sd.get("single_track", False))
+                seg.closed = bool(sd.get("closed", False))
+                seg.single_dir = None
         for sid, sd in data.get("switches", {}).items():
             sw = next((s for s in self.net.switches if s.id == sid), None)
             if sw:
                 sw.state = sd.get("state", "NORMAL")
                 sw.penalty = sd.get("penalty", 0.0)
+                sw.defect = bool(sd.get("defect", sd.get("state") == "DEFECT"))
         for sd in data.get("depot", []):
             slot = next((s for s in self.net.depot_slots if s.id == sd["id"]), None)
             if slot:

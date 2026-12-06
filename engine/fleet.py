@@ -39,6 +39,11 @@ class Train:
     mission: str = ""
     destination: str = ""
     service_no: int = 0
+    service_kind: str = "COMMERCIAL"   # COMMERCIAL | EMPTY | TEST
+    service_from: str | None = None    # parcours sur mesure
+    service_to: str | None = None
+    service_complete: bool = False
+    evacuation: str | None = None      # TUNNEL quand une évacuation est en cours
     prev_station: str | None = None
     next_idx: int | None = None
     plan: list = field(default_factory=list)
@@ -57,6 +62,10 @@ class Train:
     dwell_extra: float = 0.0
     blocked: bool = False
     speed_override: float | None = None
+    drive_mode: str = "AUTO"             # AUTO | MANUAL | DEGRADED
+    skip_station: str | None = None      # non-arrêt demandé par le PCC
+    pcc_stop: bool = False               # arrêt d'urgence télécommandé
+    pcc_stop_reason: str = ""
     odometer: float = 0.0
     trips: int = 0
     passengers: int = 0
@@ -109,6 +118,13 @@ class Train:
             "mission": self.mission,
             "destination": self.destination,
             "service_no": self.service_no,
+            "service_kind": self.service_kind,
+            "service_from": self.service_from,
+            "service_to": self.service_to,
+            "service_complete": self.service_complete,
+            "boarding": self.service_kind == "COMMERCIAL",
+            "evacuation": self.evacuation,
+            "at_station": self.state in (DWELL, TURNBACK) and self.prev_station is not None,
             "dir": self.dir,
             "phys": round(self.phys, 4),
             "speed": round(self.speed * 3.6, 1),
@@ -137,6 +153,10 @@ class Train:
             "trips": self.trips,
             "passengers_carried": self.passengers_carried,
             "speed_factor": round(self.speed_factor, 2),
+            "drive_mode": self.drive_mode,
+            "skip_station": self.skip_station,
+            "pcc_stop": self.pcc_stop,
+            "pcc_stop_reason": self.pcc_stop_reason or None,
             "yard_slot": self.yard_slot,
             "withdrawn": self.withdrawn,
             "history": self.history[-12:],
@@ -152,6 +172,22 @@ class Train:
 
         if self.state in (GARAGE, MAINTENANCE, WITHDRAWN):
             self.speed = 0.0
+            return events
+        if self.pcc_stop and self.state != IMMOBILIZED:
+            # Arrêt d'urgence télécommandé : freinage immédiat puis maintien
+            # de la rame à l'arrêt jusqu'à l'autorisation de reprise.
+            if self.state == RUNNING:
+                self.speed = max(0.0, self.speed - 1.4 * dt)
+                self.phys += self.sign * self.speed * dt / 1000.0
+                self.odometer += self.speed * dt
+                if self.speed <= 0.05:
+                    self.speed = 0.0
+                    self.state = STOPPED
+                    self.waiting_authority = True
+                    events.append({"kind": "train_pcc_stopped", "train": self.id})
+            else:
+                self.speed = 0.0
+                self.waiting_authority = self.state == DWELL
             return events
         if self.state == IMMOBILIZED:
             self.speed = 0.0
@@ -180,6 +216,13 @@ class Train:
 
         if self.state == DWELL:
             self.speed = 0.0
+            if self.service_complete:
+                # Parcours sur mesure terminé : la rame reste à quai et attend
+                # une nouvelle instruction PCC (nouveau service ou retrait).
+                self.waiting_authority = False
+                self.waiting_schedule = False
+                self.dwell_left = 0.0
+                return events
             self.dwell_left = max(0.0, self.dwell_left - dt)
             if self.dwell_left > 0:
                 self.waiting_authority = False
@@ -236,7 +279,8 @@ class Train:
             self._arrive_station(sim, t, next_station, events)
             return events
 
-        vmax = min(limit_kmh / 3.6, 22.2) * self.speed_factor
+        mode_factor = {"MANUAL": 0.88, "DEGRADED": 0.72}.get(self.drive_mode, 1.0)
+        vmax = min(limit_kmh / 3.6, 22.2) * self.speed_factor * mode_factor
         if self.speed_override:
             vmax = min(vmax, self.speed_override / 3.6)
         vmax *= sim.global_speed_factor
@@ -266,6 +310,7 @@ class Train:
     def _arrive_station(self, sim, t: float, station, events: list[dict]) -> None:
         self.state = DWELL
         self.doors = "OPEN"
+        self.skip_station = None
         self.waiting_authority = False
         self.last_arrival = t
         self.prev_station = station.id
@@ -285,6 +330,7 @@ class Train:
             dwell += 8
         if station.is_terminus:
             dwell += 10
+        dwell += {"MANUAL": 4.0, "DEGRADED": 8.0}.get(self.drive_mode, 0.0)
         # Régulation automatique du temps d'arrêt (ATO) : une rame en retard
         # réduit son arrêt, une rame en avance le laisse s'écouler.
         if self.delay > 20:
@@ -295,14 +341,37 @@ class Train:
         if not sim.station_is_served(station):
             dwell = 3.0
             self.doors = "CLOSED"
+        elif sim.psd_closed(station, self.dir):
+            # Portes palières condamnées ou en défaut : sans échange voyageurs.
+            dwell = 3.0
+            self.doors = "CLOSED"
         self.dwell_base = dwell
         self.dwell_left = dwell
         self.load = sim.compute_load(self, station)
         self.passengers = int(self.load * sim.capacity)
-        self.passengers_carried += int(self.load * sim.capacity * 0.25)
-        self.next_idx = station.idx + self.sign
-        self.pending_turnback = station.is_terminus
-        if station.is_terminus and (self.next_idx < 0 or self.next_idx > sim.net.last_idx):
+        if self.service_kind == "COMMERCIAL":
+            self.passengers_carried += int(self.load * sim.capacity * 0.25)
+        else:
+            # Rame vide ou en essai : aucun échange voyageurs.
+            dwell = 3.0
+            self.doors = "CLOSED"
+            self.load = 0.0
+            self.passengers = 0
+        custom_end = bool(self.service_to and station.id == self.service_to)
+        if custom_end:
+            # Fin de parcours : la rame reste à quai, portes fermées, sans
+            # échange voyageurs jusqu'à une nouvelle instruction PCC.
+            self.service_complete = True
+            self.next_idx = None
+            dwell = 25.0
+            self.doors = "CLOSED"
+            self.destination = station.code
+            self.load = 0.0
+            self.passengers = 0
+            self.add_history(t, f"Fin de service sur mesure à {station.name}", "ok")
+        self.next_idx = self.next_idx if custom_end else station.idx + self.sign
+        self.pending_turnback = station.is_terminus and not custom_end
+        if not custom_end and station.is_terminus and (self.next_idx < 0 or self.next_idx > sim.net.last_idx):
             self.next_idx = station.idx - self.sign
         self.add_history(t, f"Arrivée {station.name} — retard {self.delay:+.0f} s",
                          "warn" if self.delay > 60 else "info")
@@ -311,6 +380,8 @@ class Train:
         sim.on_train_arrival(self, station, t)
 
     def _depart(self, sim, t: float, events: list[dict]) -> None:
+        if self.service_complete:
+            return
         station = sim.net.station(self.prev_station) if self.prev_station else None
         self.actual_departure = t
         self.last_departure = t

@@ -79,6 +79,9 @@ export class Synoptic {
     this.gSwitches = el("g", {});
     this.viewport.appendChild(this.gSwitches);
     this.buildSwitches();
+    this.gSections = el("g", {});
+    this.viewport.appendChild(this.gSections);
+    this.buildSections();
     this.gDetails = el("g", { class: "layer" });
     this.viewport.appendChild(this.gDetails);
     this.buildDetails();
@@ -181,6 +184,11 @@ export class Synoptic {
       });
       const title = el("title", {}, `${station.name} (${station.code}) — affluence ${Math.round(station.crowd)} %`);
       g.appendChild(title);
+      // Zone de clic large : la plaque seule (7 px) est difficile à viser.
+      g.appendChild(el("rect", {
+        x: px - 13, y: Y1 - 25, width: 26, height: (Y2 - Y1) + 50,
+        class: "station-hit", rx: 1,
+      }));
       g.appendChild(el("rect", {
         x: px - 3.5, y: Y1 - 23, width: 7, height: (Y2 - Y1) + 46,
         class: `station-plate${station.is_terminus ? " terminus" : ""}`, rx: 1,
@@ -197,7 +205,6 @@ export class Synoptic {
         transform: `translate(${px}, 0) rotate(-45)`,
         "text-anchor": anchor,
       }, station.name);
-      name.style.pointerEvents = "none";
       g.appendChild(name);
 
       const code = el("text", {
@@ -213,9 +220,11 @@ export class Synoptic {
       // Équipement en défaut
       const defect = el("circle", { cx: px - 10, cy: Y2 + 30, r: 2.6, class: "station-equip defect", display: "none" });
       g.appendChild(defect);
+      const security = el("circle", { cx: px + 10, cy: Y1 - 27, r: 3.2, class: "station-security", display: "none" });
+      g.appendChild(security);
 
       this.gStations.appendChild(g);
-      this.stations.set(station.id, { g, crowd, defect, title, name });
+      this.stations.set(station.id, { g, crowd, defect, title, name, security });
     });
   }
 
@@ -238,6 +247,24 @@ export class Synoptic {
       g.appendChild(label);
       this.gSwitches.appendChild(g);
       this.switches.set(sw.id, { g, shape, label, title, state: sw.state });
+    }
+  }
+
+  buildSections() {
+    this.sectionEls = new Map();
+    for (const seg of this.line.segments) {
+      const a = this.x(seg.km0);
+      const b = this.x(seg.km1);
+      const top = el("line", { x1: a, y1: Y1, x2: b, y2: Y1, class: "section-band" });
+      const bottom = el("line", { x1: a, y1: Y2, x2: b, y2: Y2, class: "section-band" });
+      const label = el("text", {
+        x: (a + b) / 2, y: (Y1 + Y2) / 2 - 4, "text-anchor": "middle",
+        class: "section-tag",
+      }, "");
+      this.gSections.appendChild(top);
+      this.gSections.appendChild(bottom);
+      this.gSections.appendChild(label);
+      this.sectionEls.set(seg.id, { top, bottom, label, mode: "" });
     }
   }
 
@@ -346,6 +373,9 @@ export class Synoptic {
       if (train.delay > 180) { body.classList.add("verylate"); label.classList.add("verylate"); }
       else if (train.delay > 60) { body.classList.add("late"); label.classList.add("late"); }
       if ((train.faults || []).length) body.classList.add("degraded");
+      if (train.service_kind === "EMPTY") body.classList.add("EMPTY");
+      if (train.service_kind === "TEST") body.classList.add("TEST");
+      if (train.evacuation) body.classList.add("EVACUATION");
       delay.textContent = Math.abs(train.delay) < 10 ? "0" : fmtDelayShort(train.delay);
       delay.setAttribute("x", train.dir === 1 ? 25 : -25);
       delay.setAttribute("text-anchor", train.dir === 1 ? "end" : "start");
@@ -361,10 +391,19 @@ export class Synoptic {
       g.querySelector("title").textContent =
         `${train.id} · mission ${train.mission || "—"} → ${train.destination || "—"}\n` +
         `${train.state_label} · ${Math.round(train.speed)} km/h · retard ${fmtDelay(train.delay)}\n` +
-        `Prochaine station : ${train.next_station?.name || "—"} · charge ${Math.round(train.load * 100)} %`;
+        `Mode ${train.drive_mode || "AUTO"} · prochaine station : ${train.next_station?.name || "—"}\n` +
+        `Charge ${Math.round(train.load * 100)} %` +
+        `${train.service_kind && train.service_kind !== "COMMERCIAL" ? ` — service ${train.service_kind}` : ""}` +
+        `${train.evacuation ? " — ÉVACUATION TUNNEL" : ""}` +
+        `${train.pcc_stop ? " — ARRÊT PCC ACTIF" : ""}${train.skip_station ? " — non-arrêt demandé" : ""}`;
 
       g.classList.toggle("selected", this.selection.type === "train" && this.selection.id === train.id);
       g.classList.toggle("followed", this.follow && this.selection.type === "train" && this.selection.id === train.id);
+      g.classList.toggle("pcc-stop", Boolean(train.pcc_stop));
+      g.classList.toggle("skip", Boolean(train.skip_station));
+      g.classList.toggle("evacuation", Boolean(train.evacuation));
+      g.classList.toggle("empty-service", train.service_kind === "EMPTY");
+      g.classList.toggle("test-service", train.service_kind === "TEST");
       halo.setAttribute("class", "train-halo");
       void label;
     }
@@ -400,7 +439,10 @@ export class Synoptic {
       const defects = (station.equipment || []).filter((e) => e.state !== "OK").length;
       entry.defect.setAttribute("display", defects ? "" : "none");
       entry.title.textContent = `${station.name} (${station.code}) — affluence ${Math.round(station.crowd)} %\n` +
-        `Arrêt théorique ${station.dwell} s · ${defects} équipement(s) en défaut`;
+        `Arrêt théorique ${station.dwell} s · ${defects} équipement(s) en défaut\n` +
+        `Accès ${station.access} · PSD V1 ${station.systems?.psd1 || "AUTO"} · PSD V2 ${station.systems?.psd2 || "AUTO"}\n` +
+        `${station.security && station.security !== "NORMAL" ? `SÉCURITÉ : ${station.security}` : "Sécurité normale"}`;
+      entry.security.setAttribute("display", station.security && station.security !== "NORMAL" ? "" : "none");
     }
 
     // Signaux
@@ -411,14 +453,39 @@ export class Synoptic {
       }
     }
 
+    // Sections en voie unique / fermeture / évacuation tunnel
+    const evacSegments = new Set();
+    for (const train of snapshot.trains) {
+      if (!train.evacuation) continue;
+      const seg = this.line.segments.find((s) => s.km0 <= train.phys && train.phys <= s.km1);
+      if (seg) evacSegments.add(seg.id);
+    }
+    for (const seg of snapshot.line.segments) {
+      const entry = this.sectionEls?.get(seg.id);
+      if (!entry) continue;
+      const mode = seg.closed ? "CLOSED" : seg.single_track ? "SINGLE" : "";
+      const evac = evacSegments.has(seg.id);
+      const key = `${mode}:${evac ? 1 : 0}`;
+      if (entry.mode !== key) {
+        entry.mode = key;
+        const cls = `section-band ${mode}${evac ? " EVAC" : ""}`.trim();
+        entry.top.setAttribute("class", cls);
+        entry.bottom.setAttribute("class", cls);
+        entry.label.textContent = evac ? "ÉVACUATION" : seg.closed ? "FERMÉE" : seg.single_track ? "VOIE UNIQUE" : "";
+        entry.label.setAttribute("class", `section-tag ${mode}${evac ? " EVAC" : ""}`.trim());
+      }
+    }
+
     // Aiguillages
     for (const sw of snapshot.line.switches) {
       const entry = this.switches.get(sw.id);
       if (!entry) continue;
-      if (entry.state !== sw.state) {
+      if (entry.state !== sw.state || entry.defect !== Boolean(sw.defect)) {
         entry.state = sw.state;
-        entry.shape.setAttribute("class", `switch-shape ${sw.state}`);
-        entry.title.textContent = `${sw.name} — état ${sw.state}`;
+        entry.defect = Boolean(sw.defect);
+        entry.shape.setAttribute("class", `switch-shape ${sw.defect ? "DEFECT" : sw.state}`);
+        entry.title.textContent = `${sw.name} — état ${sw.state}` +
+          `${sw.defect ? " · défaut infrastructure" : ""}`;
       }
     }
 
@@ -512,9 +579,13 @@ export class Synoptic {
   _bindPointer() {
     this.svg.addEventListener("click", (event) => {
       if (this.dragMoved) { this.dragMoved = false; return; }
-      const train = event.target.closest("[data-train]");
-      const station = event.target.closest("[data-station]");
-      const equipment = event.target.closest("[data-equipment]");
+      // Si le pointeur a été capturé pendant un déplacement, le navigateur
+      // redirige le clic vers le SVG : on retombe sur la cible du pointerdown.
+      const target = event.target === this.svg && this.downTarget ? this.downTarget : event.target;
+      this.downTarget = null;
+      const train = target.closest?.("[data-train]");
+      const station = target.closest?.("[data-station]");
+      const equipment = target.closest?.("[data-equipment]");
       if (train) this.onSelect({ type: "train", id: train.dataset.train });
       else if (station) this.onSelect({ type: "station", id: station.dataset.station });
       else if (equipment) this.onSelect({ type: "equipment", id: equipment.dataset.equipment });
@@ -531,13 +602,25 @@ export class Synoptic {
       this.drag = {
         x: event.clientX, y: event.clientY,
         startX: this.view.x, startY: this.view.y, moved: false,
+        captured: false, pointerId: event.pointerId,
       };
       this.dragMoved = false;
-      this.svg.setPointerCapture?.(event.pointerId);
+      this.downTarget = event.target;
+      // Pas de capture ici : elle retargerait le clic vers le SVG et
+      // empêcherait l'ouverture des fiches. On capture au premier glissement.
     });
 
     this.svg.addEventListener("pointermove", (event) => {
       if (!this.drag) return;
+      // Pointeur relâché hors du SVG sans capture : ne pas laisser un
+      // déplacement fantôme actif au survol suivant.
+      if (event.buttons === 0) {
+        this.drag = null;
+        this.dragMoved = false;
+        this.downTarget = null;
+        this.svg.parentElement?.classList.remove("dragging");
+        return;
+      }
       const dx = event.clientX - this.drag.x;
       const dy = event.clientY - this.drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 4) {
@@ -546,6 +629,9 @@ export class Synoptic {
         this.svg.parentElement.classList.add("dragging");
       }
       if (!this.drag.moved) return;
+      if (!this.drag.captured && this.svg.setPointerCapture) {
+        try { this.svg.setPointerCapture(this.drag.pointerId); this.drag.captured = true; } catch { /* pointeur déjà relâché */ }
+      }
       const matrix = this.svg.getScreenCTM();
       if (!matrix) return;
       const scale = matrix.a || 1;
@@ -558,10 +644,14 @@ export class Synoptic {
     const end = () => {
       this.drag = null;
       this.svg.parentElement?.classList.remove("dragging");
-      setTimeout(() => { this.dragMoved = false; }, 0);
+      setTimeout(() => { this.dragMoved = false; this.downTarget = null; }, 0);
     };
     this.svg.addEventListener("pointerup", end);
     this.svg.addEventListener("pointercancel", end);
+    // Filet de sécurité : un relâchement hors du SVG doit aussi terminer le drag.
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+    window.addEventListener("blur", end);
 
     this.svg.addEventListener("dblclick", () => this.fit());
   }
