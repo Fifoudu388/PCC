@@ -107,8 +107,11 @@ body.dock-collapsed { --dock-h: 33px; }
   flex-direction: column;
   justify-content: center;
   gap: 2px;
-  padding: 0 12px;
+  padding: 0 10px;
   min-width: 78px;
+  /* Sans cela les puces se compressaient sous leur contenu et les valeurs
+     se chevauchaient quand la barre manquait de place. */
+  flex: 0 0 auto;
   height: 40px;
   border-right: 1px solid rgba(34,48,60,0.7);
 }
@@ -189,6 +192,9 @@ body.dock-collapsed { --dock-h: 33px; }
 #workspace {
   display: grid;
   grid-template-columns: 274px minmax(0, 1fr) 348px;
+  /* Zones nommées : le placement reste explicite même quand une barre est
+     masquée (voir la requête 1280 px). */
+  grid-template-areas: "left center right";
   min-height: 0;
   background: var(--line);
   gap: 1px;
@@ -201,8 +207,8 @@ body.dock-collapsed { --dock-h: 33px; }
   min-height: 0;
   overflow: hidden;
 }
-#left-rail { border-right: 1px solid var(--line-2); }
-#right-rail { border-left: 1px solid var(--line-2); }
+#left-rail { grid-area: left; border-right: 1px solid var(--line-2); }
+#right-rail { grid-area: right; border-left: 1px solid var(--line-2); }
 
 .panel-head {
   display: flex;
@@ -223,6 +229,7 @@ body.dock-collapsed { --dock-h: 33px; }
 .panel-head .dim { font-size: 9px; letter-spacing: 0.06em; }
 
 #center-column {
+  grid-area: center;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -507,10 +514,18 @@ body.dock-collapsed .dock-body { display: none; }
 #boot-retry { margin-top: 14px; }
 
 /* ------------------------------------------------------------- Responsive */
+/* Le sous-titre de marque ne tient plus avec les huit puces KPI sous 1920 px :
+   il se retire pour ne pas rogner la dernière puce. */
+@media (max-width: 1920px) {
+  .brand-sub { display: none; }
+}
+/* L'horloge réelle, elle, retrouve sa place dès 1841 px. */
+@media (max-width: 1840px) {
+  .real-clock { display: none; }
+}
 @media (max-width: 1720px) {
   #workspace { grid-template-columns: 252px minmax(0, 1fr) 322px; }
   .brand { min-width: 264px; padding-right: 12px; }
-  .real-clock { display: none; }
   .top-kpi { padding: 0 6px; min-width: 64px; flex: 0 0 auto; }
   .top-kpi:nth-child(6) { display: none; }
   .top-kpi .k-value { font-size: 13px; }
@@ -519,13 +534,55 @@ body.dock-collapsed .dock-body { display: none; }
 }
 @media (max-width: 1500px) {
   #workspace { grid-template-columns: 228px minmax(0, 1fr) 300px; }
-  .brand-sub { display: none; }
   .brand { min-width: 220px; }
   .top-kpi:nth-child(n+6) { display: none; }
 }
-@media (max-width: 1280px) {
-  #workspace { grid-template-columns: 0 minmax(0, 1fr) 292px; }
-  #left-rail { display: none; }
+/* ------------------------------------------------------------------ Écrans
+   Les puces KPI sont produites dans l'ordre de renderer/js/panels.js
+   (chip("État ligne"), "Rames en ligne", "Retards"…) : les seuils nth-child
+   ci-dessous doivent rester synchronisés avec cet ordre. Les largeurs ont été
+   mesurées avec le libellé le plus long ("EXPLOITATION PERTURBÉE"). */
+@media (max-width: 1340px) {
   .top-kpi:nth-child(n+5) { display: none; }
+}
+@media (max-width: 1280px) {
+  /* Rail gauche masqué : grille explicitement à deux zones. Avec trois pistes
+     et un enfant en display:none, le placement automatique glissait le centre
+     dans la piste de 0 px et la barre d'alarmes dans le 1fr. */
+  #workspace {
+    grid-template-columns: minmax(0, 1fr) 292px;
+    grid-template-areas: "center right";
+  }
+  #left-rail { display: none; }
   .line-caption { display: none; }
+  .brand { min-width: 0; padding: 0 12px 0 14px; gap: 8px; }
+  .brand-title { font-size: 11.5px; letter-spacing: 0.09em; }
+  .brand-mark svg { width: 24px; height: 24px; }
+  .clock-block { min-width: 132px; padding: 0 12px; }
+  .sim-clock { font-size: 20px; }
+}
+@media (max-width: 1220px) {
+  .top-kpi:nth-child(n+4) { display: none; }
+}
+/* Le titre cède la place aux indicateurs ; le logo seul conserve l'identité.
+   La commande de vitesse et les menus sont resserrés pour laisser passer les
+   trois KPI restants. */
+@media (max-width: 1140px) {
+  .brand-text { display: none; }
+  .brand { padding: 0 10px 0 12px; }
+  .top-actions { gap: 8px; padding: 0 11px 0 6px; }
+  .menu-group { gap: 4px; }
+  .speed-btn { min-width: 30px; padding: 0 6px; font-size: 10px; }
+}
+@media (max-width: 1040px) {
+  #workspace { grid-template-columns: minmax(0, 1fr) 272px; }
+}
+@media (max-width: 950px) {
+  .top-kpi:nth-child(n+3) { display: none; }
+}
+@media (max-width: 900px) {
+  #workspace { grid-template-columns: minmax(0, 1fr) 252px; }
+  .top-kpi:nth-child(n+2) { display: none; }
+  /* Le rappel d'usage chevauchait la légende du synoptique. */
+  .synoptic-hint { display: none; }
 }

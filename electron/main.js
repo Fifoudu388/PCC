@@ -294,7 +294,7 @@ async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1920,
     height: 1080,
-    minWidth: 1280,
+    minWidth: 960,
     minHeight: 760,
     show: false,
     backgroundColor: "#0e1419",
