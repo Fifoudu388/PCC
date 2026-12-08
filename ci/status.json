@@ -79,5 +79,6 @@
     "size": 91868109,
     "sha256": "48a95cc7cb5bd128c1a230b594dadc55c90b0a18d806f4104be22721a424b2ac"
   },
-  "installerCommitted": false
+  "installerCommitted": true,
+  "installerPath": "ci/artifacts/PCC-Ligne-H-Setup-1.1.0.exe"
 }

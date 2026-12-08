@@ -6,4 +6,4 @@
 - Artefact : `pcc-ligne-h-windows`
 - Rapports copiés : engine-smoke.json, electron-smoke.json
 - Installateur : `PCC-Ligne-H-Setup-1.1.0.exe` (91868109 octets, SHA-256 `48a95cc7cb5bd128c1a230b594dadc55c90b0a18d806f4104be22721a424b2ac`)
-- Installateur copié dans la branche : non
+- Installateur copié dans la branche : oui
