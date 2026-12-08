@@ -11,6 +11,8 @@ export class Transport {
     this._retry = null;
     this._url = null;
     this._closed = false;
+    this.role = "PCC";
+    this.clients = [];
   }
 
   on(event, fn) {
@@ -99,6 +101,11 @@ export class Transport {
       case "snapshot":
         this.emit("snapshot", message);
         break;
+      case "client_state":
+        this.role = message.role || "PCC";
+        this.clients = message.clients || [];
+        this.emit("client_state", message);
+        break;
       case "command_result": {
         const pending = this.pending.get(message.id);
         if (pending) {
@@ -126,6 +133,11 @@ export class Transport {
       return true;
     }
     return false;
+  }
+
+  setRole(role) {
+    this.role = role || "PCC";
+    return this.sendRaw({ type: "set_role", role: this.role });
   }
 
   command(cmd, args = {}) {

@@ -26,6 +26,12 @@ acquittement des alarmes, communications et bilan de journée.
   système) avec réponses à choix et conséquences.
 - **Modes** : exploitation libre, journée complète, incidents, entraînement, horaires perturbés,
   personnalisation.
+- **Centre d'exploitation** plein écran : scénarios notés avec débriefing, cellules de crise
+  à checklists, graphique de marche et conflits prévus, enclenchement d'itinéraires,
+  éditeur de scénarios, plans de transport et information voyageurs, maintenance au dépôt
+  et postes multi-rôles (PCC, station, maintenance, information, formateur).
+- **Palette de commandes** `Ctrl+K` : accès aux fonctions, recherche de rames, stations,
+  incidents et équipements, quatre dispositions de poste mémorisées.
 - **Sauvegardes SQLite** automatiques et manuelles, bilans de journée, historique des incidents.
 - **Interface industrielle** optimisée 1920 × 1080 : synoptique SVG interactif (zoom, déplacement,
   calques, suivi d'une rame), fiches rame/station/équipement/incident, tableau de bord, journal
@@ -93,14 +99,15 @@ La procédure locale complète, les prérequis et les variables sont dans
 
 ```bash
 npm run check                                   # syntaxe de tous les modules JS
-python -m unittest discover -s engine/tests -t . -v   # 51 tests
+python -m unittest discover -s engine/tests -t . -v   # 70 tests
 python tools/smoke_engine.py dist-engine        # après npm run engine:build
 npm run smoke:electron                          # moteur + preload + WebSocket + interface
 ```
 
 Les tests couvrent la topologie, la circulation, les commandes de régulation, les
-télécommandes rame/station, les effets d'incidents, l'export/import de sauvegarde, SQLite et
-le transport WebSocket. Les tests de
+télécommandes rame/station, les effets d'incidents, le centre d'exploitation (scénarios,
+crises, itinéraires, information, maintenance, rôles), l'export/import de sauvegarde, SQLite
+et le transport WebSocket. Les tests de
 fumée vérifient le binaire PyInstaller et l'application Electron empaquetée (moteur,
 preload, WebSocket, snapshot et commande). `npm run smoke:electron` nécessite une session
 graphique ; le workflow Windows l'exécute sur le paquet réel.

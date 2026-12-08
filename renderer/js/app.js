@@ -6,6 +6,8 @@ import { Synoptic } from "./synoptic.js";
 import * as P from "./panels.js";
 import * as D from "./dialogs.js";
 import * as Cam from "./cameras.js";
+import * as Ops from "./operations.js";
+import { openPalette } from "./palette.js";
 
 const store = new Store(transport);
 const ui = {
@@ -73,6 +75,27 @@ function clearSelection() {
   synoptic.setSelection(ui.selection);
   P.renderFocus(store, ui);
 }
+
+function toggleFollow() {
+  ui.follow = !ui.follow;
+  document.getElementById("follow-train")?.classList.toggle("active", ui.follow);
+  synoptic.setFollow(ui.follow);
+  if (ui.follow && ui.selection.type === "train") synoptic.focusTrain(ui.selection.id);
+}
+
+const paletteActions = {
+  openOperations: (tab = "overview") => Ops.openOperations(store, ui, tab),
+  openDashboard: () => D.openDashboard(store, ui),
+  openCameras: () => Cam.openCameras(store),
+  openSaves: () => D.openSaves(store, ui),
+  openSession: () => D.openSession(store, ui),
+  openHelp: () => D.openHelp(),
+  openTelecommand: () => D.openTelecommand(store, ui),
+  selectEntity,
+  clearSelection,
+  toggleFollow,
+  fitSynoptic: () => synoptic.fit(),
+};
 
 /* ---------------------------------------------------------------- Commandes */
 async function runCommand(element) {
@@ -224,6 +247,14 @@ store.on("hello", (hello) => {
   if (session) session.textContent = `Session ${hello.session?.name || "—"}`;
 });
 
+transport.on("client_state", (message) => {
+  const label = document.getElementById("role-label");
+  if (!label) return;
+  const definition = (message.roles || []).find((role) => role.id === message.role);
+  label.textContent = `POSTE ${definition?.label || message.role || "PCC"}`;
+  label.title = definition?.description || "Poste de travail courant";
+});
+
 store.on("status", (status) => {
   const dot = document.getElementById("conn-dot");
   const label = document.getElementById("conn-label");
@@ -284,6 +315,7 @@ function onSessionChanged(snapshot) {
   document.getElementById("follow-train").classList.remove("active");
   D.closeModal();
   Cam.closeCameras();
+  Ops.closeOperations();
   synoptic.setFollow(false);
   synoptic.setSelection(ui.selection);
   toast({ tone: "info", title: "Nouvelle session", text: `${snapshot.session?.name || store.modeLabel()} — jour ${snapshot.sim?.day ?? 1}.` });
@@ -332,6 +364,8 @@ function wireUi() {
     });
   });
 
+  document.getElementById("btn-operations")?.addEventListener("click", () => Ops.openOperations(store, ui));
+  document.getElementById("btn-palette")?.addEventListener("click", () => openPalette(store, ui, paletteActions));
   document.getElementById("btn-cameras")?.addEventListener("click", () => Cam.openCameras(store));
   document.getElementById("btn-dashboard").addEventListener("click", () => D.openDashboard(store, ui));
   document.getElementById("btn-saves").addEventListener("click", () => D.openSaves(store, ui));
@@ -394,12 +428,7 @@ function wireUi() {
     });
   });
 
-  document.getElementById("follow-train").addEventListener("click", () => {
-    ui.follow = !ui.follow;
-    document.getElementById("follow-train").classList.toggle("active", ui.follow);
-    synoptic.setFollow(ui.follow);
-    if (ui.follow && ui.selection.type === "train") synoptic.focusTrain(ui.selection.id);
-  });
+  document.getElementById("follow-train").addEventListener("click", toggleFollow);
 
   document.getElementById("zoom-in").addEventListener("click", () => synoptic.zoomBy(1.3));
   document.getElementById("zoom-out").addEventListener("click", () => synoptic.zoomBy(1 / 1.3));
@@ -411,9 +440,15 @@ function wireUi() {
   document.addEventListener("keydown", (event) => {
     // Échap ferme toujours la fenêtre, même si le curseur est dans un champ.
     if (event.key === "Escape") {
-      if (Cam.isCameraWallOpen()) Cam.closeCameras();
+      if (Ops.isOperationsOpen()) Ops.closeOperations();
+      else if (Cam.isCameraWallOpen()) Cam.closeCameras();
       else if (D.isOpen()) D.closeModal();
       else clearSelection();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      openPalette(store, ui, paletteActions);
       return;
     }
     const tag = document.activeElement?.tagName;
@@ -431,10 +466,11 @@ function wireUi() {
     else if (event.key.toLowerCase() === "v" && !D.isOpen()) {
       Cam.openCameras(store);
     }
+    else if (event.key.toLowerCase() === "o" && !D.isOpen() && !Cam.isCameraWallOpen()) {
+      Ops.openOperations(store, ui);
+    }
     else if (event.key.toLowerCase() === "f") {
-      ui.follow = !ui.follow;
-      document.getElementById("follow-train").classList.toggle("active", ui.follow);
-      synoptic.setFollow(ui.follow);
+      toggleFollow();
     }
   });
 }

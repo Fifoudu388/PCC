@@ -14,6 +14,7 @@ from .fleet import (Train, RUNNING, DWELL, TURNBACK, STOPPED, GARAGE,
 from .alarms import AlarmManager
 from .comms import CommsManager
 from .incidents import IncidentManager
+from .operations import OperationsCenter
 from .stats import StatsCollector
 
 CAPACITY = 560
@@ -112,6 +113,7 @@ class Simulation:
         self.comms = CommsManager(self)
         self.incidents = IncidentManager(self)
         self.stats = StatsCollector(self)
+        self.ops = OperationsCenter(self)
 
         self._create_fleet()
         self._setup_service()
@@ -622,6 +624,7 @@ class Simulation:
         self._process_service_plan()
         self.incidents.tick(dt)
         self.comms.tick(dt)
+        self.ops.tick(dt)
         self._move_trains(dt)
         self._update_signals()
         self.stats.sample(dt)
@@ -1081,7 +1084,10 @@ class Simulation:
     # ------------------------------------------------------------------
     # Commandes PCC
     # ------------------------------------------------------------------
-    def command(self, cmd: str, args: dict) -> dict:
+    def command(self, cmd: str, args: dict, role: str | None = None) -> dict:
+        if role and not self.ops.allowed(role, cmd, args):
+            return {"ok": False,
+                    "error": f"Commande non autorisée pour le poste {role}"}
         handler = getattr(self, f"cmd_{cmd}", None)
         if not handler:
             return {"ok": False, "error": f"Commande inconnue : {cmd}"}
@@ -1746,6 +1752,44 @@ class Simulation:
         self.comms.mark_read(message)
         return {"ok": True}
 
+    def cmd_ops(self, action: str, scenario: dict | str | None = None,
+                kind: str | None = None, target: str | None = None,
+                step: str | None = None, done: bool = True,
+                route: str | None = None, message: str | None = None,
+                level: str = "INFO", text: str | None = None,
+                mode: str | None = None, note: str | None = None,
+                train: str | None = None, job: str | None = None,
+                reason: str | None = None) -> dict:
+        """Point d'entrée unique du centre d'exploitation."""
+        value = (action or "").strip().lower()
+        if value == "start_scenario":
+            return self.ops.start_scenario(str(scenario or ""))
+        if value == "finish_scenario":
+            return self.ops.finish_scenario(reason or "Clôture par le formateur")
+        if value == "start_crisis":
+            return self.ops.start_crisis(str(kind or ""), str(target or ""))
+        if value == "crisis_step":
+            return self.ops.crisis_step(str(step or ""), bool(done))
+        if value == "finish_crisis":
+            return self.ops.finish_crisis()
+        if value == "route_action":
+            return self.ops.route_action(str(route or ""), str(kind or ""))
+        if value == "save_scenario":
+            return self.ops.save_scenario(scenario if isinstance(scenario, dict) else {})
+        if value == "delete_scenario":
+            return self.ops.delete_scenario(str(scenario or ""))
+        if value == "publish_info":
+            return self.ops.publish_info(str(target or "line"), level, str(text or ""))
+        if value == "retract_info":
+            return self.ops.retract_info(str(message or ""))
+        if value == "service_plan":
+            return self.ops.set_service_plan(str(mode or "NORMAL"), str(note or ""))
+        if value == "maintenance_start":
+            return self.ops.start_maintenance(str(train or ""), str(kind or "PREVENTIVE"))
+        if value == "maintenance_cancel":
+            return self.ops.cancel_maintenance(str(job or ""))
+        return {"ok": False, "error": f"Action d'exploitation inconnue : {action}"}
+
     # ------------------------------------------------------------------
     # KPI / snapshot
     # ------------------------------------------------------------------
@@ -1833,6 +1877,7 @@ class Simulation:
             "journal": list(self.journal)[-60:],
             "history": self.stats.history[-160:],
             "training": self.training_notes[-6:],
+            "ops": self.ops.snapshot(),
             "report": self.report,
             "saves": [],
         }
@@ -1917,6 +1962,7 @@ class Simulation:
             "comms": self.comms.export(),
             "incidents": self.incidents.export(),
             "stats": self.stats.export(),
+            "ops": self.ops.export(),
             "planned_insertions": self.planned_insertions,
             "withdrawal_plan": self.withdrawal_plan,
             "last_departures": {k: v for k, v in self.last_departures.items()},
@@ -2020,6 +2066,8 @@ class Simulation:
         self.incidents.import_data(data.get("incidents", {}))
         self.stats = StatsCollector(self)
         self.stats.import_data(data.get("stats", {}))
+        self.ops = OperationsCenter(self)
+        self.ops.import_data(data.get("ops"))
 
     def save_payload(self) -> dict:
         return self.export_state()

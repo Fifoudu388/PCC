@@ -30,8 +30,9 @@ rames à quai ou entre deux stations, avec un plan d'arrêts cohérent.
 
 Heure réelle, heure simulée, date et jour d'exploitation, phase (pointe, heure creuse…),
 état général, mode, rames en ligne, retards, incidents, régularité, ponctualité, intervalle,
-alarmes. Les boutons `❚❚ ×1 ×2 ×5 ×10` pilotent le temps ; **TABLEAU DE BORD**,
-**SAUVEGARDES**, **SESSION** et **?** ouvrent les fenêtres correspondantes.
+alarmes. Les boutons `❚❚ ×1 ×2 ×5 ×10` pilotent le temps ; **CENTRE OPS** ouvre le centre
+d'exploitation, **⌘K** la palette de commandes ; **TABLEAU DE BORD**, **SAUVEGARDES**,
+**SESSION** et **?** ouvrent les fenêtres correspondantes.
 
 ### Rail gauche
 
@@ -213,6 +214,54 @@ disponibilité, kilométrage, voyageurs, état de ligne) et quatre graphiques d'
 enregistrés sont consultables ; un bilan est aussi généré automatiquement à la fin de la
 journée et affiché à l'écran.
 
+### Centre d'exploitation
+
+**CENTRE OPS** (ou `O`) ouvre un poste plein écran organisé en neuf onglets. `Échap` le
+referme. Le pied de page rappelle le poste actif, le scénario et la crise en cours.
+
+- **SYNTHÈSE** : ponctualité, régularité, intervalle, rames en ligne, disponibilité du
+dépôt, postes connectés et accès rapides vers les autres onglets.
+- **SCÉNARIOS** : quatre situations intégrées (pointe sous tension, évacuation tunnel,
+signalisation dégradée, sortie de stade) et les scénarios personnalisés. Un scénario
+applique son intervalle et son affluence, injecte ses événements à des instants relatifs
+et suit ses objectifs. **CLÔTURER ET ÉVALUER** produit un débriefing : note sur 100,
+objectifs atteints ou non, indicateurs, décisions et conseils. Une clôture anticipée
+pondère la note selon la part de durée réellement couverte.
+- **CRISE** : cinq procédures (incendie en station, évacuation tunnel, obstacle sur la voie,
+défaut d'alimentation, affluence de crise). Chaque procédure
+impose une checklist ; toutes les étapes doivent être validées avant la clôture, qui
+lève ensuite les mesures de sécurité et journalise l'intervention.
+- **MAREY** : graphique de marche sur 20 minutes (temps en abscisse, position des
+stations en ordonnée), rames colorées selon leur retard, interconnexions par sens,
+conflits prévus et intervalles minimaux par quai.
+- **SIGNALISATION** : huit itinéraires de terminus, de retournement, de communication et
+d'accès au dépôt. Un itinéraire libre peut être enclenché ; un itinéraire occupé ne peut
+ni être enclenché ni libéré. Les incompatibilités entre itinéraires et l'aspect des
+signaux sont contrôlés par le moteur.
+- **ÉDITEUR** : compose un scénario (nom, description, durée, intervalle, affluence,
+objectifs, événements) et l'enregistre dans le catalogue personnalisé. Les scénarios
+personnalisés sont conservés avec la session.
+- **VOYAGEURS** : plan de transport **normal**, **dégradé**, **desserte partielle** ou
+**trafic suspendu**, note de contexte et messages d'information par ligne ou par station.
+Un message publié devient actif, crée une communication et peut être retiré.
+- **DÉPÔT** : disponibilité des rames, voies de garage, intervention préventive, réparation
+ou nettoyage sur une rame, progression et annulation. Une intervention terminée remet la
+rame en état et libère la voie.
+- **POSTES** : postes connectés, rôle courant et journal partagé des changements de poste.
+
+Chaque navigateur ou fenêtre est un poste distinct. Le rôle choisi (**PCC**, **Chef de
+station**, **Maintenance**, **Information voyageurs**, **Formateur**) limite les commandes
+acceptées par le moteur ; le PCC conserve tous les droits. Ce filtrage est pédagogique et
+ne constitue pas une authentification.
+
+### Palette de commandes et dispositions
+
+`Ctrl+K` (ou `⌘K`) ouvre la palette : elle recherche les commandes du centre, les rames,
+stations, incidents et équipements en panne. Les flèches parcourent les résultats, `Entrée`
+ouvre la sélection et `Échap` referme. Les commandes **Disposition** proposent quatre
+aménagements — **Standard**, **Compacte**, **Analyse**, **Supervision** — mémorisés dans le
+navigateur. Le bouton **⌘K** du bandeau joue le même rôle que le raccourci.
+
 ### Aide
 
 Rappel des raccourcis et des principes de simulation.
@@ -257,6 +306,8 @@ journée ou un autre mode.
 | `F` | Suivre la rame sélectionnée |
 | `C` | Ouvrir le pupitre central de télécommandes |
 | `V` | Ouvrir le mur de caméras |
+| `O` | Ouvrir le centre d'exploitation |
+| `Ctrl+K` | Ouvrir la palette de commandes |
 | `Échap` | Fermer une fenêtre / désélectionner |
 
 ## Limites assumées

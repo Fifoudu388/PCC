@@ -496,7 +496,9 @@
   border-radius: 2px;
   padding: 8px 11px;
   box-shadow: 0 8px 22px rgba(0,0,0,0.5);
-  pointer-events: auto;
+  /* La pile de notifications couvre les actions de droite (crise,
+     maintenance) : elle laisse passer les clics, sauf sur sa fermeture. */
+  pointer-events: none;
   animation: toast-in 0.18s ease;
 }
 @keyframes toast-in { from { transform: translateX(16px); opacity: 0; } }
@@ -507,7 +509,7 @@
 .toast .t-head { display: flex; gap: 7px; align-items: center; font-size: 8.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
 .toast .t-title { font-size: 11px; font-weight: 600; color: var(--text); margin-top: 3px; }
 .toast .t-text { font-size: 10px; color: var(--text-2); margin-top: 2px; line-height: 1.4; }
-.toast .t-close { margin-left: auto; background: none; border: none; color: var(--text-4); cursor: pointer; font-size: 12px; }
+.toast .t-close { margin-left: auto; background: none; border: none; color: var(--text-4); cursor: pointer; font-size: 12px; pointer-events: auto; }
 
 /* ------------------------------------------------------- Mode / sauvegardes */
 .mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

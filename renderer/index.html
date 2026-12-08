@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="css/components.css">
   <link rel="stylesheet" href="css/synoptic.css">
   <link rel="stylesheet" href="css/cameras.css">
+  <link rel="stylesheet" href="css/operations.css">
+  <link rel="stylesheet" href="css/palette.css">
 </head>
 <body>
 <div id="app">
@@ -48,6 +50,8 @@
         <button class="speed-btn" data-speed="10" title="Accélération ×10">×10</button>
       </div>
       <div class="menu-group">
+        <button class="btn ghost" id="btn-operations" title="Centre d'exploitation : scénarios, crises, itinéraires et postes (O)">CENTRE OPS</button>
+        <button class="btn ghost" id="btn-palette" title="Palette de commandes et recherche globale (Ctrl K)">⌘K</button>
         <button class="btn ghost" id="btn-cameras" title="Mur de caméras stations et tunnels (V)">CAMÉRAS</button>
         <button class="btn ghost" id="btn-dashboard" title="Tableau de bord">TABLEAU DE BORD</button>
         <button class="btn ghost" id="btn-saves" title="Sauvegardes">SAUVEGARDES</button>
@@ -167,8 +171,10 @@
     <span id="engine-info" class="mono">moteur —</span>
     <span class="sep"></span>
     <span id="session-label">Session —</span>
+    <span class="sep"></span>
+    <span id="role-label" class="mono">POSTE PCC</span>
     <span class="spacer"></span>
-    <span id="hint-label">Espace : pause · 1/2/5/0 : vitesse · Échap : fermer</span>
+    <span id="hint-label">Espace : pause · O : centre ops · Ctrl K : palette · Échap : fermer</span>
   </div>
 </div>
 

@@ -99,9 +99,14 @@ body.dock-collapsed { --dock-h: 33px; }
   align-items: center;
   gap: 0;
   flex: 1 1 auto;
-  overflow: hidden;
+  /* Filet de sécurité pour les largeurs intermédiaires : une puce qui ne
+     tient pas reste accessible au défilement au lieu d'être rognée. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   padding: 0 6px;
 }
+.top-kpis::-webkit-scrollbar { height: 0; display: none; }
 .top-kpi {
   display: flex;
   flex-direction: column;
@@ -247,10 +252,15 @@ body.dock-collapsed { --dock-h: 33px; }
   background: var(--bg-1);
   border-bottom: 1px solid var(--line-2);
   flex: 0 0 auto;
-  overflow: hidden;
+  /* En demi-fenêtre, les groupes étaient comprimés et « TÉLÉCOMMANDES »
+     sortait de l'écran : le ruban défile au lieu de rogner les libellés. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
 }
 .tool-group {
   display: flex;
+  flex: 0 0 auto;
   gap: 1px;
   border: 1px solid var(--line);
   border-radius: 2px;
@@ -452,6 +462,27 @@ body.dock-collapsed .dock-body { display: none; }
   overflow: hidden;
 }
 #statusbar .sep { width: 1px; height: 11px; background: var(--line-2); }
+#role-label {
+  flex: 0 0 auto;
+  color: var(--accent);
+  font-size: 8.5px;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#hint-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#btn-palette {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+  padding: 0 7px;
+}
 #statusbar .conn { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
 .dot {
   width: 7px; height: 7px; border-radius: 50%;
@@ -514,20 +545,33 @@ body.dock-collapsed .dock-body { display: none; }
 #boot-retry { margin-top: 14px; }
 
 /* ------------------------------------------------------------- Responsive */
-/* Le sous-titre de marque ne tient plus avec les huit puces KPI sous 1920 px :
-   il se retire pour ne pas rogner la dernière puce. */
-@media (max-width: 1920px) {
+/* La huitième puce (Alarmes) tient dès 2072 px. */
+@media (max-width: 2071px) {
+  .top-kpi:nth-child(n+8) { display: none; }
+}
+/* Le sous-titre de marque ne revient qu'à 2140 px, quand les huit puces
+   et l'horloge réelle tiennent ensemble. */
+@media (max-width: 2139px) {
   .brand-sub { display: none; }
 }
-/* L'horloge réelle, elle, retrouve sa place dès 1841 px. */
-@media (max-width: 1840px) {
+/* La septième puce (Intervalle) ne tient qu'à partir de 1954 px. */
+@media (max-width: 1953px) {
+  .top-kpi:nth-child(n+7) { display: none; }
+}
+/* L'horloge réelle revient dès 1881 px : plus tôt, elle rognait la sixième
+   puce (Ponctualité). */
+@media (max-width: 1880px) {
   .real-clock { display: none; }
+}
+/* La sixième puce (Ponctualité) ne tient qu'à partir de 1790 px : entre
+   1721 et 1789, la barre d'actions reprend sa largeur pleine. */
+@media (max-width: 1789px) {
+  .top-kpi:nth-child(6) { display: none; }
 }
 @media (max-width: 1720px) {
   #workspace { grid-template-columns: 252px minmax(0, 1fr) 322px; }
   .brand { min-width: 264px; padding-right: 12px; }
-  .top-kpi { padding: 0 6px; min-width: 64px; flex: 0 0 auto; }
-  .top-kpi:nth-child(6) { display: none; }
+  .top-kpi { padding: 0 5px; min-width: 64px; flex: 0 0 auto; }
   .top-kpi .k-value { font-size: 13px; }
   .menu-group .btn { padding: 0 8px; font-size: 9px; }
   .menu-group #btn-session { display: none; }
@@ -535,15 +579,25 @@ body.dock-collapsed .dock-body { display: none; }
 @media (max-width: 1500px) {
   #workspace { grid-template-columns: 228px minmax(0, 1fr) 300px; }
   .brand { min-width: 220px; }
-  .top-kpi:nth-child(n+6) { display: none; }
+  .top-kpi:nth-child(n+5) { display: none; }
+  /* Quatre puces doivent tenir jusqu'à 1401 px. Le libellé d'état
+     (« EXPLOITATION PERTURBÉE ») est le plus large : on resserre la puce
+     d'état et les marges plutôt que de laisser la bande défiler sans barre. */
+  .top-kpi { padding: 0 4px; }
+  .top-kpi.state .k-value { font-size: 10px; letter-spacing: 0.02em; }
 }
 /* ------------------------------------------------------------------ Écrans
    Les puces KPI sont produites dans l'ordre de renderer/js/panels.js
    (chip("État ligne"), "Rames en ligne", "Retards"…) : les seuils nth-child
-   ci-dessous doivent rester synchronisés avec cet ordre. Les largeurs ont été
-   mesurées avec le libellé le plus long ("EXPLOITATION PERTURBÉE"). */
+   ci-dessous doivent rester synchronisés avec cet ordre. Les largeurs sont
+   mesurées avec le libellé le plus long ("EXPLOITATION PERTURBÉE") et le
+   nombre le plus large ; un palier par puce retirée sous 1501, 1401, 1341
+   et 1221 px, puis bande masquée sous 931 px. */
+@media (max-width: 1400px) {
+  .top-kpi:nth-child(n+4) { display: none; }
+}
 @media (max-width: 1340px) {
-  .top-kpi:nth-child(n+5) { display: none; }
+  .top-kpi:nth-child(n+3) { display: none; }
 }
 @media (max-width: 1280px) {
   /* Rail gauche masqué : grille explicitement à deux zones. Avec trois pistes
@@ -562,7 +616,7 @@ body.dock-collapsed .dock-body { display: none; }
   .sim-clock { font-size: 20px; }
 }
 @media (max-width: 1220px) {
-  .top-kpi:nth-child(n+4) { display: none; }
+  .top-kpi:nth-child(n+2) { display: none; }
 }
 /* Le titre cède la place aux indicateurs ; le logo seul conserve l'identité.
    La commande de vitesse et les menus sont resserrés pour laisser passer les
@@ -577,12 +631,13 @@ body.dock-collapsed .dock-body { display: none; }
 @media (max-width: 1040px) {
   #workspace { grid-template-columns: minmax(0, 1fr) 272px; }
 }
-@media (max-width: 950px) {
-  .top-kpi:nth-child(n+3) { display: none; }
-}
 @media (max-width: 900px) {
   #workspace { grid-template-columns: minmax(0, 1fr) 252px; }
-  .top-kpi:nth-child(n+2) { display: none; }
   /* Le rappel d'usage chevauchait la légende du synoptique. */
   .synoptic-hint { display: none; }
+}
+/* La puce unique est rognée sous 931 px (mesuré avec « EXPLOITATION
+   PERTURBÉE ») : on masque la bande plutôt que de la laisser défiler. */
+@media (max-width: 930px) {
+  .top-kpis { display: none; }
 }

@@ -1,0 +1,329 @@
+/* ==========================================================================
+   Palette de commandes, recherche globale et dispositions du poste
+   ========================================================================== */
+
+.palette-status {
+  color: var(--text-4);
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.palette-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 190;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 9vh 22px 26px;
+  background:
+    radial-gradient(ellipse at 50% 18%, rgba(27, 67, 86, 0.25), transparent 55%),
+    rgba(3, 6, 9, 0.78);
+  backdrop-filter: blur(2px);
+  animation: palette-fade 0.12s ease;
+}
+.palette-overlay[hidden] { display: none; }
+@keyframes palette-fade { from { opacity: 0; } }
+
+.palette-panel {
+  width: 780px;
+  max-width: min(94vw, 900px);
+  max-height: 78vh;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: linear-gradient(180deg, #141c24 0%, #0f151b 100%);
+  border: 1px solid var(--line-3);
+  border-top-color: rgba(85, 192, 221, 0.48);
+  border-radius: 3px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(0,0,0,0.35);
+  overflow: hidden;
+}
+
+.palette-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.018);
+}
+.palette-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--text);
+  white-space: nowrap;
+}
+.palette-title span {
+  margin-left: 5px;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+}
+.palette-head-note {
+  font-size: 9px;
+  color: var(--text-4);
+  letter-spacing: 0.03em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-close {
+  margin-left: auto;
+  width: 25px;
+  height: 25px;
+  border: 1px solid var(--line-2);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+}
+.palette-close:hover { color: var(--text); background: var(--bg-3); }
+
+.palette-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 13px;
+  border-bottom: 1px solid var(--line-2);
+  background: rgba(9, 14, 19, 0.75);
+}
+.palette-search-mark {
+  color: var(--accent);
+  font-size: 20px;
+  line-height: 1;
+  transform: translateY(-1px);
+}
+#palette-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 2px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 15px;
+  letter-spacing: 0.015em;
+}
+#palette-input::placeholder { color: var(--text-4); }
+#palette-input::-webkit-search-cancel-button { filter: grayscale(1); }
+
+.palette-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 16px;
+  padding: 0 4px;
+  border: 1px solid var(--line-2);
+  border-bottom-color: var(--line-3);
+  border-radius: 2px;
+  background: var(--bg-3);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 8px;
+  line-height: 1;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.palette-search > .palette-kbd { color: var(--text-4); background: transparent; }
+
+.palette-results {
+  flex: 1 1 auto;
+  min-height: 80px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 5px 6px 7px;
+  overscroll-behavior: contain;
+}
+.palette-section {
+  padding: 8px 8px 4px;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  color: var(--text-4);
+  text-transform: uppercase;
+}
+.palette-item {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-left: 2px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+  cursor: pointer;
+}
+.palette-item:hover { background: rgba(255,255,255,0.025); }
+.palette-item.selected {
+  background: var(--accent-bg);
+  border-color: rgba(85, 192, 221, 0.18);
+  border-left-color: var(--accent);
+  color: var(--text);
+}
+.palette-icon {
+  width: 25px;
+  height: 25px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line-2);
+  border-radius: 2px;
+  background: var(--bg-2);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+.palette-item.selected .palette-icon {
+  color: var(--accent);
+  border-color: rgba(85, 192, 221, 0.35);
+  background: rgba(85, 192, 221, 0.08);
+}
+.palette-icon.train { color: var(--info); }
+.palette-icon.station { color: var(--accent); }
+.palette-icon.incident { color: var(--danger); }
+.palette-icon.equipment { color: var(--warn); }
+.palette-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.palette-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: inherit;
+}
+.palette-item.selected .palette-label { color: var(--text); }
+.palette-item-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--text-3);
+  letter-spacing: 0.015em;
+}
+.palette-enter {
+  color: var(--text-4);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.palette-item.selected .palette-enter { color: var(--accent); }
+
+.palette-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 35px 18px;
+  text-align: center;
+  color: var(--text-4);
+  font-size: 10px;
+}
+.palette-empty strong {
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.palette-foot {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text-4);
+  font-size: 8.5px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+.palette-foot > span { display: inline-flex; align-items: center; gap: 4px; }
+.palette-foot .spacer { flex: 1; }
+.palette-foot-layout strong {
+  color: var(--accent);
+  font-weight: 600;
+}
+.palette-hint { color: var(--text-3); font-family: var(--mono); }
+body.palette-open #app { filter: saturate(0.86) brightness(0.94); }
+
+/* --------------------------------------------------------------------------
+   Dispositions enregistrées. Le mode Standard ne surcharge rien : il conserve
+   le responsive existant de layout.css.
+   -------------------------------------------------------------------------- */
+body.layout-compact,
+body.layout-supervision { --dock-h: 142px; }
+body.layout-supervision { --dock-h: 104px; }
+body.layout-analysis { --dock-h: 268px; }
+body.layout-compact.dock-collapsed,
+body.layout-supervision.dock-collapsed,
+body.layout-analysis.dock-collapsed { --dock-h: 33px; }
+
+@media (min-width: 1281px) {
+  body.layout-compact #workspace {
+    grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-areas: "center right";
+  }
+  body.layout-compact #left-rail { display: none; }
+
+  body.layout-supervision #workspace {
+    grid-template-columns: minmax(0, 1fr) 372px;
+    grid-template-areas: "center right";
+  }
+  body.layout-supervision #left-rail { display: none; }
+  body.layout-supervision #right-rail { border-left-color: rgba(85, 192, 221, 0.2); }
+
+  body.layout-analysis #workspace {
+    grid-template-columns: 286px minmax(0, 1fr) 356px;
+  }
+  body.layout-analysis #left-rail { width: 286px; }
+}
+
+@media (max-width: 1280px) {
+  body.layout-compact,
+  body.layout-supervision,
+  body.layout-analysis { --dock-h: 132px; }
+  body.layout-analysis.dock-collapsed,
+  body.layout-compact.dock-collapsed,
+  body.layout-supervision.dock-collapsed { --dock-h: 33px; }
+}
+
+/* Sous 1281 px, le rail gauche du mode Analyse disparaît avec le responsive
+   standard. Supervision doit rester distincte de Compacte : colonne d'alarmes
+   élargie et dock réduit, plutôt qu'un simple changement de libellé. */
+@media (min-width: 901px) and (max-width: 1280px) {
+  body.layout-supervision { --dock-h: 104px; }
+  body.layout-supervision #workspace {
+    grid-template-columns: minmax(0, 1fr) 324px;
+    grid-template-areas: "center right";
+  }
+  body.layout-supervision #left-rail { display: none; }
+}
+
+@media (max-width: 900px) {
+  .palette-overlay { padding: 4vh 10px 16px; }
+  .palette-panel { max-width: 100%; max-height: 86vh; }
+  .palette-head-note { display: none; }
+  /* `.palette-foot > span` est plus spécifique : sans ce sélecteur, le
+     libellé de disposition restait affiché en demi-fenêtre. */
+  .palette-foot .palette-foot-layout { display: none; }
+  .palette-status { display: none; }
+}

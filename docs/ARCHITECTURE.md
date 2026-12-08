@@ -15,6 +15,7 @@
 │ Python — moteur de simulation                                 │
 │  engine/server.py : boucle 25 Hz, snapshots 5 Hz, commandes   │
 │  engine/simulation.py : temps, service, régulation, KPI       │
+│  engine/operations.py : centre d'exploitation et rôles        │
 │  engine/network.py · fleet.py · incidents.py · alarms.py      │
 │  engine/comms.py · stats.py · persistence.py (SQLite)         │
 │  engine/ws.py : WebSocket RFC 6455 sans dépendance             │
@@ -145,6 +146,41 @@ journalisées avec leurs effets réels sur le moteur :
 Le non-arrêt est appliqué dans `_move_trains` : à l'approche de la station ciblée, l'étape
 est retirée du plan, la rame traverse sans arrêt et l'événement est journalisé.
 
+## Centre d'exploitation et postes
+
+`engine/operations.py` regroupe les fonctions avancées dans un unique `OperationsCenter`,
+instancié et tické par `Simulation`. Toutes les actions passent par la commande WebSocket
+`ops` et sont donc journalisées, contrôlées par les rôles et incluses dans les sauvegardes.
+
+- **Scénarios** : un catalogue intégré et des scénarios personnalisés. Le lancement applique
+  l'intervalle, l'affluence et les objectifs, puis `_tick_scenario` injecte les événements
+  relatifs au démarrage (incident, crise, restriction, information, accès). Le débriefing
+  compare les KPI aux objectifs et pondère la note par la part de durée couverte.
+- **Crises** : cinq procédures avec cible résolue automatiquement ou choisie. Chaque étape
+  est un verrou ; `finish_crisis` refuse tant que la checklist n'est pas complète, puis
+  restaure les mesures de sécurité et alimente l'historique.
+- **Itinéraires** : huit routes de terminus, retournement, communication et dépôt, avec
+  zones kilométriques, aiguillages, occupation, verrouillage et incompatibilités. Le moteur
+  refuse l'enclenchement d'une route occupée ou incompatible, et le déverrouillage d'une
+  route occupée.
+- **Information voyageurs** : plan de transport (`NORMAL`, `DEGRADED`, `PARTIAL`,
+  `SUSPENDED`), messages de ligne ou de station, publication et retrait ; chaque changement
+  crée une communication d'exploitation.
+- **Maintenance** : interventions préventive, réparation ou nettoyage sur une rame du dépôt,
+  occupation d'une voie, progression simulée et remise en état à l'échéance.
+- **Marey** : projection des 20 prochaines minutes à partir des plans de mission, calcul des
+  conflits (écart inférieur à 52 % de l'intervalle cible) et des intervalles minimaux par
+  quai et par sens.
+- **Rôles** : cinq postes (`PCC`, `STATION`, `MAINTENANCE`, `INFO`, `INSTRUCTOR`).
+  `ROLE_COMMANDS` et `OPS_ACTIONS` définissent les commandes et actions autorisées ;
+  `Server._command` appelle `OperationsCenter.allowed()` avant d'exécuter la commande.
+  Le rôle est attaché au client WebSocket, pas à la simulation. Ce filtrage est pédagogique
+  et ne remplace pas une authentification.
+
+L'interface (`renderer/js/operations.js`) rend les neuf onglets à partir de
+`snapshot.ops` ; `renderer/js/palette.js` fournit la recherche globale, les commandes et les
+dispositions. Le centre est un panneau plein écran indépendant des fiches et du synoptique.
+
 ## Incidents et alarmes
 
 `engine/incidents.py` définit 15 types (`door_fault`, `traction_defect`, `comms_lost`,
@@ -172,10 +208,13 @@ Messages JSON (texte WebSocket) :
 
 ```json
 {"type":"hello","protocol":1,"server":{...},"modes":[...],"presets":{...},"config":{...}}
+{"type":"client_state","client":3,"role":"PCC","roles":[...],"clients":[...]}
 {"type":"snapshot","seq":123,"sim":{...},"line":{...},"trains":[...],"kpi":{...},
  "alarms":[...],"incidents":[...],"comms":[...],"journal":[...],"history":[...],
- "report":null,"events":[{"seq":124,"type":"alarm","payload":{...}}]}
+ "ops":{...},"clients":[...],"report":null,"events":[...]}
 {"type":"command","id":7,"cmd":"set_headway","args":{"seconds":160}}
+{"type":"command","id":8,"cmd":"ops","args":{"action":"start_scenario","scenario":"pointe"}}
+{"type":"set_role","role":"INFO"}
 {"type":"command_result","id":7,"ok":true,"headway":160,"required":23}
 ```
 
@@ -192,8 +231,9 @@ SQLite (`engine/persistence.py`), tables `sessions` et `reports` :
 
 `Simulation.export_state` sérialise la configuration, les rames, les plans, les stations,
 les équipements, les segments, les aiguillages, le dépôt, les alarmes, les communications,
-les incidents, les statistiques, les insertions/retraits planifiés et le journal.
-`import_state` restaure l'ensemble et recalcule les index dérivés.
+les incidents, les statistiques, le centre d'exploitation (scénarios personnalisés, crises,
+information, maintenance, itinéraires, rôles), les insertions/retraits planifiés et le
+journal. `import_state` restaure l'ensemble et recalcule les index dérivés.
 
 ## Interface
 
@@ -208,6 +248,10 @@ les incidents, les statistiques, les insertions/retraits planifiés et le journa
   le tableau de bord, les sauvegardes, les bilans et l'aide.
 - `cameras.js` construit le mur de caméras à partir du snapshot ; `cameras.css` gère les
   flux, le détail et le responsive. Aucune image externe n'est chargée.
+- `operations.js` / `operations.css` rendent le centre d'exploitation plein écran et le
+graphique de marche sur canvas.
+- `palette.js` / `palette.css` gèrent la palette `Ctrl+K`, la recherche globale et les quatre
+dispositions mémorisées dans `localStorage`.
 - `app.js` orchestre le rendu (environ 4 Hz pour les panneaux, 1 Hz pour le dock), les
   commandes, les toasts, les événements et les raccourcis.
 - `charts.js` dessine les courbes sur canvas, sans dépendance.
@@ -219,4 +263,6 @@ les incidents, les statistiques, les insertions/retraits planifiés et le journa
 - Aucune télémétrie, aucun accès réseau sortant à l'exécution.
 - Le simulateur est **fictif et pédagogique** : les procédures de sécurité sont des
   abstractions, pas une reproduction d'un système réel.
+- Les rôles sont déclarés par le client et contrôlés côté moteur pour les commandes ; ce
+  sont des périmètres d'exercice, pas des comptes utilisateurs authentifiés.
 - Le binaire Windows doit être compilé sur Windows ; voir [COMPILATION.md](COMPILATION.md).

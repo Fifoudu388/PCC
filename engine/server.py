@@ -18,13 +18,14 @@ SNAPSHOT_INTERVAL = 0.2
 
 
 class Client:
-    __slots__ = ("id", "writer", "lock", "connected")
+    __slots__ = ("id", "writer", "lock", "connected", "role")
 
     def __init__(self, client_id: int, writer: asyncio.StreamWriter) -> None:
         self.id = client_id
         self.writer = writer
         self.lock = asyncio.Lock()
         self.connected = True
+        self.role = "PCC"
 
     async def send(self, payload: dict) -> None:
         if not self.connected:
@@ -90,6 +91,7 @@ class SimServer:
         self.clients[client.id] = client
         try:
             await client.send(self.hello())
+            await client.send(self.client_state(client))
             await client.send(self.snapshot_payload())
             while True:
                 opcode, data = await ws.read_frame(reader)
@@ -123,18 +125,41 @@ class SimServer:
         mtype = message.get("type")
         if mtype == "command":
             result = await self.execute_command(message.get("cmd", ""),
-                                               message.get("args") or {})
+                                               message.get("args") or {},
+                                               role=client.role)
             result["type"] = "command_result"
             result["id"] = message.get("id")
             await client.send(result)
             if result.get("refresh"):
                 await self.broadcast(self.snapshot_payload())
+        elif mtype == "set_role":
+            await self.set_client_role(client, message.get("role"))
         elif mtype == "ping":
             await client.send({"type": "pong", "t": time.time()})
         elif mtype == "sync":
             await client.send(self.snapshot_payload())
 
     # ------------------------------------------------------------------
+    def client_state(self, client: Client) -> dict:
+        return {
+            "type": "client_state", "client": client.id, "role": client.role,
+            "roles": self.sim.ops.role_defs(),
+            "clients": [{"id": item.id, "role": item.role}
+                        for item in self.clients.values() if item.connected],
+        }
+
+    async def set_client_role(self, client: Client, role: str) -> None:
+        value = str(role or "").upper()
+        if value not in {item["id"] for item in self.sim.ops.role_defs()}:
+            await client.send({"type": "client_state", "client": client.id,
+                               "role": client.role, "error": "Poste inconnu"})
+            return
+        client.role = value
+        self.sim.ops.note_role(value)
+        self.sim.log("info", "poste", f"Poste {value} connecté à la session partagée")
+        await client.send(self.client_state(client))
+        await self.broadcast(self.snapshot_payload())
+
     def hello(self) -> dict:
         return {
             "type": "hello",
@@ -151,6 +176,7 @@ class SimServer:
                 for key, value in MODE_PRESETS.items()
             },
             "config": self.sim.cfg.to_dict(),
+            "roles": self.sim.ops.role_defs(),
             "session": {"id": self.session_id, "name": self.session_name},
             "saves": self.storage.list_sessions(),
             "reports": self.storage.list_reports(8),
@@ -163,6 +189,8 @@ class SimServer:
         snapshot["events"] = self.sim.drain_events()
         snapshot["server_time"] = time.time()
         snapshot["session"] = {"id": self.session_id, "name": self.session_name}
+        snapshot["clients"] = [{"id": item.id, "role": item.role}
+                               for item in self.clients.values() if item.connected]
         return snapshot
 
     async def broadcast(self, payload: dict) -> None:
@@ -220,8 +248,12 @@ class SimServer:
             self.sim.log("error", "system", f"Échec d'enregistrement du bilan : {exc}")
 
     # ------------------------------------------------------------------
-    async def execute_command(self, cmd: str, args: dict) -> dict:
+    async def execute_command(self, cmd: str, args: dict,
+                              role: str = "PCC") -> dict:
         try:
+            if not self.sim.ops.allowed(role, cmd, args):
+                return {"ok": False,
+                        "error": f"Action non autorisée pour le poste {role}"}
             if cmd == "list_saves":
                 return {"ok": True, "saves": self.storage.list_sessions(),
                         "reports": self.storage.list_reports(12)}
@@ -286,8 +318,9 @@ class SimServer:
             if cmd == "get_reports":
                 return {"ok": True, "reports": self.storage.list_reports(20)}
             if cmd == "pause":
-                return self.sim.command("pause", {"paused": args.get("paused", True)})
-            return self.sim.command(cmd, args)
+                return self.sim.command("pause", {"paused": args.get("paused", True)},
+                                        role=role)
+            return self.sim.command(cmd, args, role=role)
         except Exception as exc:
             traceback.print_exc()
             return {"ok": False, "error": f"Erreur interne : {exc}"}
