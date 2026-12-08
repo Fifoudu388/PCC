@@ -91,9 +91,18 @@ async def scenario(binary: Path, timeout: float) -> dict:
         hello = await client.recv(15)
         if hello.get("type") != "hello":
             raise RuntimeError(f"première trame inattendue : {hello.get('type')}")
-        snapshot = await client.recv(15)
-        if snapshot.get("type") != "snapshot":
-            raise RuntimeError(f"snapshot absent : {snapshot.get('type')}")
+        # Le serveur envoie aussi client_state (rôle et postes connectés) entre
+        # hello et le premier snapshot : on ignore les trames informatives.
+        snapshot = None
+        seen = []
+        for _ in range(8):
+            message = await client.recv(15)
+            seen.append(message.get("type"))
+            if message.get("type") == "snapshot":
+                snapshot = message
+                break
+        if snapshot is None:
+            raise RuntimeError(f"snapshot absent après hello : {seen}")
 
         await client.send({"type": "command", "id": 7, "cmd": "set_speed",
                            "args": {"value": 1}})
